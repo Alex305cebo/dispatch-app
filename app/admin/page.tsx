@@ -62,7 +62,12 @@ export default async function AdminPage() {
   if (!admin) {
     return (
       <main className="page">
-        <PageHeader title={t(locale, 'admin.title')} subtitle={t(locale, 'admin.profileSubtitle')} />
+        <PageHeader
+          title={t(locale, 'admin.title')}
+          subtitle={t(locale, 'admin.profileSubtitle')}
+          // Кабинет: тариф, оплата и портал Stripe — на /pricing (lib/plans.ts).
+          actions={user.isWorkspace ? <Button href="/pricing" variant="secondary">{t(locale, 'pricing.title')}</Button> : undefined}
+        />
         {profile}
         {/* Свой кабинет (lib/company.ts): реквизиты для счёта и часовой пояс — его
             собственные (company_settings), а другого места их вписать у кабинета нет. */}
