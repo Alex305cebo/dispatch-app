@@ -16,7 +16,7 @@
 import 'server-only'
 import { sql } from './db.ts'
 import { getSetting } from './settings.ts'
-import { fixIsNewer, logPosition } from './eld.ts'
+import { fixIsNewer, GPS_COMPANY, logPosition } from './eld.ts'
 import { fixTimeIso, samsaraUnit } from './fix-time.ts'
 
 /** Токен установки: сначала свой из настроек, потом переменная окружения. */
@@ -124,12 +124,12 @@ export async function samsaraSnapshot(): Promise<{ updated: number; errors: stri
         if (!(await fixIsNewer(unit, seen))) {
           await sql`
             UPDATE fleet_status SET odometer = COALESCE(${odometer}, odometer), fuel = COALESCE(${fuel}, fuel)
-            WHERE unit = ${unit}`
+            WHERE company_id = ${GPS_COMPANY} AND unit = ${unit}`
           continue
         }
         await sql`
-          INSERT INTO fleet_status (unit, location, lat, lng, drive_status, odometer, fuel, eld_seen, updated_at)
-          VALUES (${unit}, ${desc}, ${g.latitude}, ${g.longitude}, ${status}, ${odometer}, ${fuel}, ${seen}, NOW(6))
+          INSERT INTO fleet_status (company_id, unit, location, lat, lng, drive_status, odometer, fuel, eld_seen, updated_at)
+          VALUES (${GPS_COMPANY}, ${unit}, ${desc}, ${g.latitude}, ${g.longitude}, ${status}, ${odometer}, ${fuel}, ${seen}, NOW(6))
           ON DUPLICATE KEY UPDATE
             location = COALESCE(VALUES(location), fleet_status.location),
             lat = VALUES(lat), lng = VALUES(lng),

@@ -7,6 +7,7 @@ import { verifyPassword } from './auth.ts'
 import { t, type Locale } from './i18n.ts'
 import { DELETE_WORD } from './delete-word.ts'
 import { DEMO_COMPANY_ID, isOwnerCompany, isWorkspace, OWNER_COMPANY, type CompanyId } from './company.ts'
+import { billingState, EXEMPT_STATE, type BillingState, type CompanyBillingRow } from './plans.ts'
 
 export type CurrentUser = {
   id: number
@@ -18,6 +19,19 @@ export type CurrentUser = {
   isDemo: boolean
   /** Свой кабинет диспетчера (lib/company.ts): не компания владельца и не витрина. */
   isWorkspace: boolean
+  /** Тариф кабинета (lib/plans.ts): пробный период, оплачен, только чтение. У
+   * владельца и витрины — EXEMPT_STATE. Из заголовка x-billing, который ставит
+   * middleware из строки companies — без второго запроса в базу. */
+  billing: BillingState
+}
+
+function billingFromHeader(raw: string | null): BillingState {
+  if (!raw) return billingState(null)
+  try {
+    return billingState(JSON.parse(raw) as CompanyBillingRow)
+  } catch {
+    return billingState(null)
+  }
 }
 
 /**
@@ -79,6 +93,7 @@ export async function getCurrentUser(): Promise<CurrentUser | null> {
     companyId,
     isDemo: companyId === DEMO_COMPANY_ID,
     isWorkspace: isWorkspace(companyId),
+    billing: isWorkspace(companyId) ? billingFromHeader(h.get('x-billing')) : EXEMPT_STATE,
   }
 }
 
@@ -103,12 +118,31 @@ export async function companyScope(): Promise<CompanyId> {
  * Resolves its own locale so the guard reads identically in all 32 write actions and
  * can't be got subtly wrong in one of them:
  *   const ro = await demoReadOnly(); if (ro) return ro
+ *
+ * С 12/01/26 тот же гейт закрывает запись кабинету, у которого кончился пробный период
+ * или оплата (lib/plans.ts billingState): данные целы, читать можно, менять — после
+ * оплаты на /pricing. Один гейт, а не два, чтобы ни одно из десятков действий не
+ * забыло про тариф.
  */
 export async function demoReadOnly(): Promise<{ error: string } | null> {
   const user = await getCurrentUser()
-  if (!user?.isDemo) return null
-  const { getLocale } = await import('./i18n-server.ts')
-  return { error: t(await getLocale(), 'actions.demoReadOnly') }
+  if (!user) return null
+  if (user.isDemo) {
+    const { getLocale } = await import('./i18n-server.ts')
+    return { error: t(await getLocale(), 'actions.demoReadOnly') }
+  }
+  if (user.isWorkspace && !user.billing.active) {
+    const { getLocale } = await import('./i18n-server.ts')
+    return { error: t(await getLocale(), 'billing.readOnly') }
+  }
+  return null
+}
+
+/** Кабинет без оплаты — только чтение (см. demoReadOnly). Для мест без сессии в
+ * заголовках (страница водителя, вебхуки) — lib/billing.ts companyBilling(). */
+export async function billingReadOnly(): Promise<boolean> {
+  const user = await getCurrentUser()
+  return !!user?.isWorkspace && !user.billing.active
 }
 
 /** Throws instead of returning null — for admin-only pages, right after the page's

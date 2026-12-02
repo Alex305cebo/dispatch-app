@@ -67,7 +67,7 @@ export default async function Page() {
     listTrucks(companyId),
     getCompany(),
     truckMetas(companyId),
-    seesFleetGps(companyId) ? sql`SELECT unit, drive_status, location, odometer, fuel, driver_name FROM fleet_status` : Promise.resolve([]),
+    seesFleetGps(companyId) ? sql`SELECT unit, drive_status, location, odometer, fuel, driver_name FROM fleet_status WHERE company_id = ${companyId}` : Promise.resolve([]),
     // Свой номер диспетчера — в блок «Driver Info» для брокера (правится он в меню аккаунта).
     user ? getSetting(dispatcherPhoneKey(user.id)) : Promise.resolve(null),
     // Кто закреплён за каждым траком. Раньше в блоке для брокера у ВСЕХ водителей

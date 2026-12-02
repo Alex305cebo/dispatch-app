@@ -35,7 +35,7 @@ export async function GET(req: NextRequest) {
   }
 
   // Imported lazily so the liveness path above stays free of the DB module entirely.
-  const [{ sql }, { geminiKey, fmcsaKey, hereKey }, { getSetting }, { hereUsage }] =
+  const [{ sql }, { geminiKey, fmcsaKey, hereKey }, { getSetting, getSettings }, { hereUsage }] =
     await Promise.all([
       import('@/lib/db'),
       import('@/lib/keys'),
@@ -47,14 +47,16 @@ export async function GET(req: NextRequest) {
     const [admins, trucks, co, gemini, fmcsa, here, hereMonth, schemaVersion] = await Promise.all([
       sql`SELECT count(*) AS n FROM users WHERE is_demo = FALSE AND role = 'admin'`,
       sql`SELECT count(*) AS n FROM trucks WHERE company_id = 'default'`,
-      sql`SELECT "key", value FROM settings WHERE "key" IN ('co_name', 'co_mcdot')`,
+      // Реквизиты владельца — через getSettings: с 12/01/26 они могут лежать и в
+      // company_settings ('default'), а не только в settings (lib/settings.ts).
+      getSettings(['co_name', 'co_mcdot'], 'default'),
       geminiKey(),
       fmcsaKey(),
       hereKey(),
       hereUsage(),
       getSetting('schema_version'),
     ])
-    const coMap = Object.fromEntries((co as { key: string; value: string }[]).map((r) => [r.key, r.value]))
+    const coMap = Object.fromEntries(co)
     return NextResponse.json({
       db: true,
       schemaVersion: schemaVersion ?? null,

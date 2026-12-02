@@ -66,7 +66,7 @@ async function resetDemoData(dispatcherId: number, locale: Locale): Promise<void
   // fleet_status is keyed by unit (TEXT), not truck_id — it survives a truck delete/
   // recreate cycle untouched, so without this a second reset would hit a duplicate
   // primary key on the same "DEMO-101" etc. unit names.
-  await sql`DELETE FROM fleet_status WHERE unit LIKE 'DEMO-%'`
+  await sql`DELETE FROM fleet_status WHERE company_id = 'demo' OR unit LIKE 'DEMO-%'`
   await sql`DELETE FROM loads WHERE company_id = 'demo'`
   await sql`DELETE FROM trucks WHERE company_id = 'demo'`
 
@@ -298,10 +298,10 @@ async function resetDemoData(dispatcherId: number, locale: Locale): Promise<void
       'base64',
     ).toString('hex')
     await sql`
-      INSERT INTO truck_meta (truck_id, driver_phone, trailer_number, vin, plate, year, make, model,
+      INSERT INTO truck_meta (truck_id, company_id, driver_phone, trailer_number, vin, plate, year, make, model,
                               oil_last_odometer, registration_expiry, inspection_expiry,
                               insurance_expiry, cdl_expiry, medcard_expiry, driver_photo, driver_photo_mime, target_rpm)
-      VALUES (${id}, ${t.phone}, ${'TR-' + t.number.slice(-3)}, ${t.vin}, ${t.plate}, ${t.year},
+      VALUES (${id}, 'demo', ${t.phone}, ${'TR-' + t.number.slice(-3)}, ${t.vin}, ${t.plate}, ${t.year},
               ${t.make}, ${t.model}, ${t.oilLastOdometer}, ${t.registrationExpiry}, ${t.inspectionExpiry},
               ${t.insuranceExpiry}, ${t.cdlExpiry}, ${t.medcardExpiry},
               UNHEX(${photoHex}), 'image/jpeg', 2.5)`
@@ -310,8 +310,8 @@ async function resetDemoData(dispatcherId: number, locale: Locale): Promise<void
     // needs a CURRENT odometer, not just the last-change one) show up at all.
     await sql`
       INSERT INTO fleet_status
-        (unit, driver_name, drive_status, location, lat, lng, odometer, fuel, bearing, updated_at)
-      VALUES (${t.number}, ${driver}, ${t.driveStatus}, ${t.location}, ${t.lat}, ${t.lng},
+        (company_id, unit, driver_name, drive_status, location, lat, lng, odometer, fuel, bearing, updated_at)
+      VALUES ('demo', ${t.number}, ${driver}, ${t.driveStatus}, ${t.location}, ${t.lat}, ${t.lng},
               ${t.odometer}, ${t.fuel}, ${t.bearing}, NOW(6))`
     // Passport documents every real truck carries — insurance certificate and
     // registration copy, filed under the truck itself (not tied to any one load).
@@ -326,8 +326,8 @@ async function resetDemoData(dispatcherId: number, locale: Locale): Promise<void
   if (repairTruckIdx >= 0) {
     const repairTruckId = truckIds[repairTruckIdx]!
     const maintRows = await sql`
-      INSERT INTO truck_maintenance (truck_id, kind, title, notes, cost, odometer, done_at)
-      VALUES (${repairTruckId}, 'repair', 'Brake system repair',
+      INSERT INTO truck_maintenance (truck_id, company_id, kind, title, notes, cost, odometer, done_at)
+      VALUES (${repairTruckId}, 'demo', 'repair', 'Brake system repair',
               'Replaced worn brake pads and resurfaced rotors, front axle.', 1130,
               ${trucks[repairTruckIdx]!.odometer}, ${dateAt(-2)})
       RETURNING id`

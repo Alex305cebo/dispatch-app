@@ -12,6 +12,7 @@ import { LocaleProvider } from '@/components/locale-provider'
 import { can } from '@/lib/capabilities-server'
 import { fleetExpiryAlerts } from '@/lib/maintenance'
 import { DemoModeBanner } from '@/components/demo-mode-banner'
+import { BillingBanner, showBillingBanner } from '@/components/billing-banner'
 import { Toaster } from '@/components/toaster'
 import { Tour } from '@/components/tour'
 import { tourSteps } from '@/lib/tour'
@@ -114,6 +115,9 @@ export default async function RootLayout({ children }: { children: React.ReactNo
   // Вводная экскурсия (админу и гостю демо); открывается карточкой на «Обзоре». Отдельно от chrome и с тем же
   // .catch: не открылась настройка — это не повод не пустить человека в приложение.
   const tour = await tourSteps(user, locale).catch(() => null)
+  // Полоса тарифа у кабинета: весь пробный период (сколько дней осталось) и когда
+  // кабинет только для чтения. Оплаченный кабинет полосы не видит.
+  const showBilling = showBillingBanner(user?.isWorkspace ? user.billing : null)
 
   return (
     // suppressHydrationWarning: the inline script sets data-theme / data-accent /
@@ -144,6 +148,7 @@ export default async function RootLayout({ children }: { children: React.ReactNo
             company={chrome ? { mc: chrome[0].mcdot.replace(/^MC[\s#-]*/i, ''), name: chrome[0].name, email: chrome[0].email } : null}
           />
           {user?.isDemo && <DemoModeBanner />}
+          {showBilling && user && <BillingBanner billing={user.billing} />}
           {/* Room for the bottom bar on phones (tabs + utility strip), sidebar on desktop.
               Extra top padding while the demo banner is up — it's fixed, so it would
               otherwise sit on top of the page's own first heading. */}
@@ -152,7 +157,7 @@ export default async function RootLayout({ children }: { children: React.ReactNo
               // Телефон: место под верхнюю панель (3rem), при демо — ещё и под баннер.
               // --sticky-top — где липким полосам (PairBar) прижиматься: под панелью,
               // а в демо ещё и под баннером, иначе баннер их накрывает.
-              user?.isDemo
+              user?.isDemo || showBilling
                 ? 'pt-[5.25rem] md:pt-9 [--sticky-top:5.5rem] md:[--sticky-top:2.75rem]'
                 : 'pt-12 md:pt-0 [--sticky-top:3.25rem] md:[--sticky-top:0.5rem]'
             }`}

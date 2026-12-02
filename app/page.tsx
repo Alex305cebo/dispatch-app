@@ -119,7 +119,7 @@ export default async function Page() {
   const [loads, trucks, fleetRaw, alerts, { rateCons, pods }, marks, trailers, profiles] = await Promise.all([
     listLoads(companyId),
     listTrucks(companyId),
-    seesFleetGps(companyId) ? sql`SELECT unit, location, lat, lng FROM fleet_status` : Promise.resolve([]),
+    seesFleetGps(companyId) ? sql`SELECT unit, location, lat, lng FROM fleet_status WHERE company_id = ${companyId}` : Promise.resolve([]),
     fleetExpiryAlerts(companyId, locale),
     loadPapers(companyId),
     openStopMarks(companyId),

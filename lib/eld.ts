@@ -27,6 +27,7 @@
 
 import { sql } from './db.ts'
 import { getSetting, setSetting } from './settings.ts'
+import { OWNER_COMPANY, type CompanyId } from './company.ts'
 import { haversineMiles, bearing, plausibleNaFix } from './geo.ts'
 import { fixPlace } from './place.ts'
 import { segmentTrail, type HistoryLeg } from './trip-history.ts'
@@ -64,14 +65,20 @@ export async function logPosition(
   // 0,0 и прочая чепуха от ELD в журнал не попадает: одна такая точка рисует след
   // трака через океан (lib/geo.ts plausibleNaFix).
   if (!plausibleNaFix(lat, lng)) return
-  await sql`INSERT INTO truck_position_log (unit, lat, lng, drive_status, location) VALUES (${unit}, ${lat}, ${lng}, ${driveStatus}, ${location})`
-  await sql`DELETE FROM truck_position_log WHERE unit = ${unit} AND at < NOW(6) - INTERVAL 100 DAY`
+  await sql`INSERT INTO truck_position_log (company_id, unit, lat, lng, drive_status, location) VALUES (${GPS_COMPANY}, ${unit}, ${lat}, ${lng}, ${driveStatus}, ${location})`
+  await sql`DELETE FROM truck_position_log WHERE company_id = ${GPS_COMPANY} AND unit = ${unit} AND at < NOW(6) - INTERVAL 100 DAY`
 }
+
+/** Чей парк опрашивает ELD: креды ZigZag/Samsara и ссылки Live Share — владельца
+ * установки, поэтому все строки fleet_status / truck_position_log отсюда — его. Кабинеты
+ * свой ELD пока не подключают (docs/saas-tiers-plan.md P3); витрина пишет свои строки
+ * сама (lib/demo.ts, company_id = 'demo'). */
+export const GPS_COMPANY: CompanyId = OWNER_COMPANY
 
 /** Свежее ли эта точка той, что уже лежит у трака (lib/fix-time.ts shouldReplaceFix).
  * Один трак могут вести два трекера; позицию пишет тот, чья точка новее. */
 export async function fixIsNewer(unit: string, seen: string | null): Promise<boolean> {
-  const rows = (await sql`SELECT eld_seen FROM fleet_status WHERE unit = ${unit}`) as { eld_seen: string | null }[]
+  const rows = (await sql`SELECT eld_seen FROM fleet_status WHERE company_id = ${GPS_COMPANY} AND unit = ${unit}`) as { eld_seen: string | null }[]
   return shouldReplaceFix(seen, rows[0]?.eld_seen ?? null)
 }
 
@@ -92,7 +99,7 @@ export type TrailPoint = { lat: number; lng: number; at: string }
 async function recentTrail(unit: string): Promise<TrailPoint[]> {
   const rows = (await sql`
     SELECT lat, lng, at FROM truck_position_log
-    WHERE unit = ${unit} AND at >= NOW(6) - INTERVAL 12 HOUR
+    WHERE company_id = ${GPS_COMPANY} AND unit = ${unit} AND at >= NOW(6) - INTERVAL 12 HOUR
     ORDER BY at DESC`) as TrailPoint[]
   // Старые записи с 0,0 уже лежат в базе — отбрасываем их и при чтении.
   return rows.filter((r) => plausibleNaFix(r.lat, r.lng))
@@ -202,10 +209,10 @@ export async function headingOf(unit: string, lat: number, lng: number): Promise
 }
 
 /** The truck's day as drive/stop legs — what /trucks/[id] shows under "История пути". */
-export async function tripHistory(unit: string, hours = 24): Promise<HistoryLeg[]> {
+export async function tripHistory(unit: string, hours = 24, companyId: CompanyId = GPS_COMPANY): Promise<HistoryLeg[]> {
   const all = (await sql`
     SELECT lat, lng, at, location FROM truck_position_log
-    WHERE unit = ${unit} AND at >= NOW(6) - INTERVAL ${hours} HOUR
+    WHERE company_id = ${companyId} AND unit = ${unit} AND at >= NOW(6) - INTERVAL ${hours} HOUR
     ORDER BY at ASC`) as { lat: number; lng: number; at: string; location: string | null }[]
   const rows = all.filter((r) => plausibleNaFix(r.lat, r.lng))
   // Тот же разбор штата, что и для снимка парка: в логе лежит сырая строка вендора,
@@ -492,16 +499,16 @@ export async function fleetSnapshot(
           driver_name = COALESCE(${v.driverName ?? null}, driver_name),
           odometer = COALESCE(${odo}, IF(odometer >= 10, odometer, NULL)),
           fuel = COALESCE(${extra?.fuel ?? null}, fuel)
-        WHERE unit = ${unit}`
+        WHERE company_id = ${GPS_COMPANY} AND unit = ${unit}`
       continue
     }
     // Одометр «1», записанный до этой проверки, при следующем опросе уходит (IF ниже), а не
     // держится вечно из-за COALESCE.
     await sql`
       INSERT INTO fleet_status
-        (unit, driver_name, drive_status, location, lat, lng, odometer, fuel, bearing,
+        (company_id, unit, driver_name, drive_status, location, lat, lng, odometer, fuel, bearing,
          eld_seen, updated_at)
-      VALUES (${unit}, ${v.driverName ?? null},
+      VALUES (${GPS_COMPANY}, ${unit}, ${v.driverName ?? null},
               ${status}, ${v.location?.description ?? null},
               ${okFix ? (v.location?.latitude ?? null) : null}, ${okFix ? (v.location?.longitude ?? null) : null},
               ${odo}, ${extra?.fuel ?? null}, ${v.location?.bearing ?? null},
@@ -689,8 +696,8 @@ export async function liveShareSnapshot(): Promise<
       // Only touch the columns Live Share provides — leave driver_name / hos_percent
       // (they come from the key path) alone.
       await sql`
-        INSERT INTO fleet_status (unit, location, lat, lng, drive_status, eld_seen, updated_at)
-        VALUES (${unit}, ${desc}, ${lat}, ${lng}, ${status}, ${seen ?? 'live share'}, NOW(6))
+        INSERT INTO fleet_status (company_id, unit, location, lat, lng, drive_status, eld_seen, updated_at)
+        VALUES (${GPS_COMPANY}, ${unit}, ${desc}, ${lat}, ${lng}, ${status}, ${seen ?? 'live share'}, NOW(6))
         ON DUPLICATE KEY UPDATE
           location = COALESCE(VALUES(location), fleet_status.location),
           lat = COALESCE(VALUES(lat), fleet_status.lat), lng = COALESCE(VALUES(lng), fleet_status.lng),

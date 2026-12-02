@@ -36,6 +36,9 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ token: str
   if (truck === 'limited') return NextResponse.json({ error: 'too many attempts' }, { status: 429 })
   if (!truck) return NextResponse.json({ error: 'bad token' }, { status: 404 })
   if (truck.companyId === 'demo') return NextResponse.json({ error: 'demo' }, { status: 403 })
+  // Кабинет без оплаты — только чтение, в том числе отметки водителя (lib/billing.ts).
+  const { companyBilling } = await import('@/lib/billing')
+  if (!(await companyBilling(truck.companyId)).active) return NextResponse.json({ error: 'read_only' }, { status: 403 })
 
   const fd = await cappedFormData(req)
   if (fd === 'too_large') return NextResponse.json({ error: 'too large' }, { status: 413 })

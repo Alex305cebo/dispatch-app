@@ -22,7 +22,19 @@ async function guard(): Promise<NextResponse | null> {
   const user = await getCurrentUser()
   if (!user) return NextResponse.json({ error: t(await getLocale(), 'actions.signInRequired') }, { status: 401 })
   if (user.isDemo) return NextResponse.json({ error: t(await getLocale(), 'actions.demoAiOff') }, { status: 403 })
-  if (user.isWorkspace) return NextResponse.json({ error: t(await getLocale(), 'actions.workspaceAiOff') }, { status: 403 })
+  // Кабинет: ИИ по тарифу и в пределах месячного лимита (lib/billing.ts, lib/plans.ts).
+  if (user.isWorkspace) {
+    const { aiAllowance } = await import('@/lib/billing')
+    const a = await aiAllowance(user.companyId)
+    if (!a.ok) {
+      const locale = await getLocale()
+      const error =
+        a.why === 'off'
+          ? t(locale, 'billing.aiOff')
+          : t(locale, 'billing.aiLimit').replace('{used}', String(a.used)).replace('{limit}', String(a.limit))
+      return NextResponse.json({ error }, { status: 403 })
+    }
+  }
   return null
 }
 
@@ -51,7 +63,7 @@ export async function POST(req: NextRequest) {
 
   // Всё, что зависит от запроса (вход, язык, настройки), — до ответа: после ответа
   // cookies уже не прочитать.
-  const opts = { key, locale: await getLocale(), quality: (await aiModelPref()) === 'quality' }
+  const opts = { key, locale: await getLocale(), quality: (await aiModelPref()) === 'quality', companyId }
   // Подхватить задачу другим процессом можно, только если всё нужное лежит в базе:
   // файл, присланный строкой (без docId), туда не пишется — тогда и текст не храним,
   // иначе подхват прочёл бы один текстовый слой вместо скана.

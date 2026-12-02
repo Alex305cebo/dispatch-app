@@ -47,14 +47,14 @@ export async function GET(_req: NextRequest, { params }: { params: Promise<{ id:
       let out: Buffer
       if (meta.thumb) out = Buffer.from(meta.thumb, 'base64')
       else {
-        const full = (await sql`SELECT REPLACE(TO_BASE64(data), CHAR(10 USING ascii), '') AS b64 FROM documents WHERE id = ${Number(id)}`) as { b64: string }[]
+        const full = (await sql`SELECT REPLACE(TO_BASE64(data), CHAR(10 USING ascii), '') AS b64 FROM documents WHERE id = ${Number(id)} AND company_id = ${scope}`) as { b64: string }[]
         const sharp = (await import('sharp')).default
         out = await sharp(Buffer.from(full[0]!.b64, 'base64'))
           .rotate()
           .resize(160, 160, { fit: 'cover' })
           .jpeg({ quality: 70 })
           .toBuffer()
-        await sql`UPDATE documents SET thumb = UNHEX(${out.toString('hex')}) WHERE id = ${Number(id)}`
+        await sql`UPDATE documents SET thumb = UNHEX(${out.toString('hex')}) WHERE id = ${Number(id)} AND company_id = ${scope}`
       }
       return new NextResponse(new Uint8Array(out), {
         headers: {

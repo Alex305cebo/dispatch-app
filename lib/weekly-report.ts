@@ -166,7 +166,7 @@ export async function collectReport(week: ReportWeek, appUrl: string): Promise<{
         WHERE t.company_id = ${COMPANY} AND m.done_at >= ${week.from} AND m.done_at <= ${week.to}`,
     sql`SELECT m.truck_id, m.oil_interval_mi, m.oil_last_odometer FROM truck_meta m JOIN trucks t ON t.id = m.truck_id
         WHERE t.company_id = ${COMPANY}`,
-    sql`SELECT unit, odometer FROM fleet_status`,
+    sql`SELECT unit, odometer FROM fleet_status WHERE company_id = ${COMPANY}`,
     // Для масла нужна последняя замена за всё время, не только за неделю.
     sql`SELECT m.* FROM truck_maintenance m JOIN trucks t ON t.id = m.truck_id WHERE t.company_id = ${COMPANY}`,
     // Чеки и счета недели: прикреплённые к записям журнала этой недели и бумаги трака

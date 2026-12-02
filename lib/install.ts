@@ -165,13 +165,21 @@ export async function ensureSchema(): Promise<void> {
  * Запрос, которому нужна колонка из свежей схемы. Схему дотягивает экран входа, а вошедший
  * человек туда не заходит — первый такой запрос после выкладки падал бы ER_BAD_FIELD_ERROR.
  * Тогда дотягиваем схему здесь и пробуем ещё раз (как lib/auth.ts и lib/amazon.ts).
+ * То же для новой таблицы (ER_NO_SUCH_TABLE): companies и company_settings приезжают
+ * схемой 2026-12-01.
  */
 export async function withFreshSchema<T>(q: () => Promise<T>): Promise<T> {
   try {
     return await q()
   } catch (e) {
-    if ((e as { code?: string }).code !== 'ER_BAD_FIELD_ERROR') throw e
+    if (!needsSchema(e)) throw e
     await ensureSchema()
     return q()
   }
+}
+
+/** Ошибка базы «нет колонки / нет таблицы» — признак отставшей схемы. */
+export function needsSchema(e: unknown): boolean {
+  const code = (e as { code?: string } | null)?.code
+  return code === 'ER_BAD_FIELD_ERROR' || code === 'ER_NO_SUCH_TABLE'
 }

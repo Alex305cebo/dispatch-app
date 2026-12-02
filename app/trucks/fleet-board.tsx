@@ -75,10 +75,11 @@ export async function FleetBoard({
   const [trucks, loads, rowsRaw, phoneRowsRaw, { rateCons }, photoIds] = await Promise.all([
     listTrucks(companyId),
     listLoads(companyId),
-    seesFleetGps(companyId) ? sql`SELECT * FROM fleet_status` : Promise.resolve([]),
+    seesFleetGps(companyId) ? sql`SELECT * FROM fleet_status WHERE company_id = ${companyId}` : Promise.resolve([]),
     // Прицеп берём здесь же: запрос к truck_meta всё равно уже идёт, а номер
     // прицепа нужен подписи трака (truckLabel) — отдельного захода он не стоит.
-    sql`SELECT truck_id, driver_phone, trailer_number FROM truck_meta`,
+    sql`SELECT m.truck_id, m.driver_phone, m.trailer_number FROM truck_meta m
+        JOIN trucks t ON t.id = m.truck_id WHERE t.company_id = ${companyId}`,
     // Рейт-кон текущего груза — кнопка «RC» в строке трака.
     loadPapers(companyId),
     // Фото водителей — в строке трака, как на образце SmartHop.

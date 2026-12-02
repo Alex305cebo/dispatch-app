@@ -207,12 +207,13 @@ export async function listOurBrokers(companyId: string): Promise<OurBroker[]> {
   // Merge in every broker we've CHECKED (the FMCSA cache), even those never on a
   // load — so a manual MC/DOT lookup lands in the database too. Existing rows get
   // enriched; unseen ones are added with a zero load count.
-  // ponytail: the FMCSA cache is shared across companies (public data); a truly
-  // multi-tenant "who did WE check" needs a per-company checks table later.
-  // Демо этот кэш не видит: в нём брокеры, которых проверяла настоящая компания, и по
-  // нему видно, с кем она работает. В демо — только брокеры демо-грузов.
+  // Кэш — по компании (с 12/01/26 ключ (company_id, mc)): по списку проверенных MC
+  // видно, с кем компания работает, и чужой кабинет его видеть не должен. Данные FMCSA
+  // при этом публичные, и каждый кабинет проверяет брокера сам.
+  // Демо этот кэш не видит: в нём только брокеры демо-грузов.
   const cached = (companyId === 'demo' ? [] : await sql`
-    SELECT mc, legal_name, dba_name, authority_status, phone, checked_at FROM brokers`) as {
+    SELECT mc, legal_name, dba_name, authority_status, phone, checked_at FROM brokers
+    WHERE company_id = ${companyId}`) as {
     mc: string
     legal_name: string | null
     dba_name: string | null

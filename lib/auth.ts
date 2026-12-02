@@ -5,7 +5,8 @@
 
 import { sql } from './db.ts'
 import { hashSessionToken, THROTTLE, throttleEmail, attemptAllowed, type ThrottleKind } from './auth-core.ts'
-import { userCompany, type CompanyId } from './company.ts'
+import { isWorkspace, userCompany, type CompanyId } from './company.ts'
+import { isPlanId, TRIAL_DAYS, type CompanyBillingRow } from './plans.ts'
 
 // Хеширование паролей переехало в auth-core.ts (там его проверяет тест); отсюда —
 // как раньше, чтобы вызывающим ничего не менять.
@@ -41,6 +42,9 @@ export type SessionUser = {
    * Every trucks/loads/documents query is filtered by this so no company's data can
    * ever mix with another's. */
   companyId: CompanyId
+  /** Тариф кабинета (строка companies); null у владельца и витрины — их тариф не
+   * касается (lib/plans.ts). Едет в заголовке x-billing, читает lib/session.ts. */
+  billing: CompanyBillingRow | null
 }
 
 export async function createSession(userId: number): Promise<string> {
@@ -61,27 +65,55 @@ export async function createSession(userId: number): Promise<string> {
 export async function sessionUser(token: string | undefined | null): Promise<SessionUser | null> {
   if (!token) return null
   const hash = await hashSessionToken(token)
-  type Row = { id: number; name: string; email: string; role: 'admin' | 'dispatcher'; is_demo: boolean; company_id: string | null }
+  type Row = {
+    id: number
+    name: string
+    email: string
+    role: 'admin' | 'dispatcher'
+    is_demo: boolean
+    company_id: string | null
+    plan: string | null
+    trial_ends_at: string | Date | null
+    paid_until: string | Date | null
+  }
+  // Тариф кабинета — тем же запросом (LEFT JOIN companies): middleware и так ходит в
+  // базу на каждый запрос, второй круг ради баннера и гейта записи был бы лишним.
   const lookup = async () =>
     (await sql`
-      SELECT u.id, u.name, u.email, u.role, u.is_demo, u.company_id FROM sessions s
+      SELECT u.id, u.name, u.email, u.role, u.is_demo, u.company_id,
+             c.plan, c.trial_ends_at, c.paid_until
+      FROM sessions s
       JOIN users u ON u.id = s.user_id
+      LEFT JOIN companies c ON c.id = u.company_id
       WHERE s.token = ${hash} AND s.expires_at > NOW(6) AND u.disabled_at IS NULL AND u.pending_since IS NULL`) as Row[]
   let rows: Row[]
   try {
     rows = await lookup()
   } catch (e) {
-    // Новая колонка users.company_id приезжает с кодом, а схему дотягивает только
-    // экран входа (ensureSchema) — куда вошедший человек не заходит. Без этого первый
-    // же запрос после выкладки падал бы у всех. Дотягиваем здесь и пробуем ещё раз.
-    if ((e as { code?: string }).code !== 'ER_BAD_FIELD_ERROR') throw e
-    const { ensureSchema } = await import('./install.ts')
+    // Новая колонка users.company_id (и таблица companies) приезжает с кодом, а схему
+    // дотягивает только экран входа (ensureSchema) — куда вошедший человек не заходит.
+    // Без этого первый же запрос после выкладки падал бы у всех. Дотягиваем здесь и
+    // пробуем ещё раз.
+    const { ensureSchema, needsSchema } = await import('./install.ts')
+    if (!needsSchema(e)) throw e
     await ensureSchema()
     rows = await lookup()
   }
-  const row = rows[0]
+  let row = rows[0]
   if (!row) return null
-  return { id: row.id, name: row.name, email: row.email, role: row.role, companyId: userCompany(row) }
+  const companyId = userCompany(row)
+  // Кабинет старше таблицы companies и ещё без строки: заводим пробный период с этого
+  // дня (schema.sql делает то же при миграции; здесь — на случай гонки с ней).
+  if (isWorkspace(companyId) && row.plan == null) {
+    await sql`INSERT IGNORE INTO companies (id, plan, trial_ends_at) VALUES (${companyId}, 'trial', NOW(6) + INTERVAL ${TRIAL_DAYS} DAY)`
+    row = (await lookup())[0] ?? row
+  }
+  const iso = (v: string | Date | null) => (v ? new Date(v).toISOString() : null)
+  const billing: CompanyBillingRow | null =
+    isWorkspace(companyId) && row.plan
+      ? { plan: isPlanId(row.plan) ? row.plan : 'trial', trialEndsAt: iso(row.trial_ends_at), paidUntil: iso(row.paid_until) }
+      : null
+  return { id: row.id, name: row.name, email: row.email, role: row.role, companyId, billing }
 }
 
 export async function destroySession(token: string | undefined | null): Promise<void> {

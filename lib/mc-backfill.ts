@@ -204,8 +204,8 @@ export async function backfillBrokerMc(
           ? 'active'
           : null
       await sql`
-        INSERT INTO brokers (mc, legal_name, dba_name, dot_number, authority_status, phone, checked_at)
-        VALUES (${found}, ${best.legalName}, ${best.dbaName}, ${best.dot}, ${authority}, ${best.phone}, NOW(6))
+        INSERT INTO brokers (company_id, mc, legal_name, dba_name, dot_number, authority_status, phone, checked_at)
+        VALUES (${companyId}, ${found}, ${best.legalName}, ${best.dbaName}, ${best.dot}, ${authority}, ${best.phone}, NOW(6))
         ON DUPLICATE KEY UPDATE
           legal_name = VALUES(legal_name), dba_name = VALUES(dba_name),
           dot_number = VALUES(dot_number),

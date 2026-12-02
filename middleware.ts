@@ -16,6 +16,7 @@ export async function middleware(req: NextRequest) {
   headers.delete('x-user-email')
   headers.delete('x-user-role')
   headers.delete('x-company-id')
+  headers.delete('x-billing')
 
   // Серверное действие узнаётся по этому заголовку. Действие — обычный POST на
   // адрес страницы, и на ПУБЛИЧНОМ адресе оно выполнилось бы без сессии: сами
@@ -115,7 +116,8 @@ export async function middleware(req: NextRequest) {
     // перезагружается, и строка ниже отправляет обратно. #хэш (груз из QR) браузер
     // переносит через перенаправление сам. /api — 401: там ждут данные, не страницу.
     if (req.nextUrl.pathname.startsWith('/api/')) return new NextResponse('Unauthorized', { status: 401 })
-    if (req.nextUrl.pathname === '/login') return NextResponse.next({ request: { headers } })
+    // Тарифы — витрина продукта, читается без входа; вошедший видит её же со своим тарифом.
+    if (req.nextUrl.pathname === '/login' || req.nextUrl.pathname === '/pricing') return NextResponse.next({ request: { headers } })
     const back = `${req.nextUrl.pathname}${req.nextUrl.search}`
     return goTo(req, back === '/' ? '/login' : `/login?next=${encodeURIComponent(back)}`)
   }
@@ -139,6 +141,8 @@ export async function middleware(req: NextRequest) {
   headers.set('x-user-email', encodeURIComponent(user.email))
   headers.set('x-user-role', user.role)
   headers.set('x-company-id', user.companyId)
+  // Тариф кабинета (ASCII JSON): баннер и гейт записи читают его без второго запроса.
+  if (user.billing) headers.set('x-billing', JSON.stringify(user.billing))
   return NextResponse.next({ request: { headers } })
 }
 
@@ -179,5 +183,7 @@ export const config = {
   // send a session cookie — each guards itself with its own shared token instead.
   // maplibre/ — воркер карты из public (scripts/copy-maplibre-worker.mjs): библиотечный
   // код без данных, и подмена его страницей входа молча гасила бы подложку карты.
-  matcher: ['/((?!_next/static|_next/image|icon|apple-icon|manifest.webmanifest|favicon.ico|maplibre/|api/fleet|api/eld-poll|api/tg-poll|api/health|api/report-tick).*)'],
+  // api/stripe/webhook — вебхук Stripe: у него нет куки, он подписан своим секретом
+  // (app/api/stripe/webhook/route.ts).
+  matcher: ['/((?!_next/static|_next/image|icon|apple-icon|manifest.webmanifest|favicon.ico|maplibre/|api/fleet|api/eld-poll|api/tg-poll|api/health|api/report-tick|api/stripe/webhook).*)'],
 }

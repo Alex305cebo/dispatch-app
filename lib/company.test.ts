@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { companySettingKey, isOwnerCompany, isWorkspace, newWorkspaceId, seesFleetGps, userCompany } from './company.ts'
+import { fallsBackToGlobal, isCompanyKey, isOwnerCompany, isWorkspace, newWorkspaceId, seesFleetGps, userCompany } from './company.ts'
 
 test('компания пользователя: витрина по is_demo, пустое — владелец', () => {
   assert.equal(userCompany({ is_demo: true, company_id: 'default' }), 'demo')
@@ -29,16 +29,16 @@ test('новый id кабинета — w + 16 hex, каждый раз сво�
   assert.equal(isWorkspace(a), true)
 })
 
-test('ключи настроек: у кабинета свои реквизиты и заметки, остальное общее', () => {
-  assert.equal(companySettingKey('co_name', 'default'), 'co_name')
-  assert.equal(companySettingKey('co_name', 'demo'), 'co_name')
-  assert.equal(companySettingKey('co_name', 'wab'), 'c:wab:co_name')
-  assert.equal(companySettingKey('broker_note:tql', 'wab'), 'c:wab:broker_note:tql')
-  assert.equal(companySettingKey('facility_note:x', 'wab'), 'c:wab:facility_note:x')
-  assert.equal(companySettingKey('factoring_settings', 'wab'), 'c:wab:factoring_settings')
-  assert.equal(companySettingKey('detention_rate_hr', 'wab'), 'c:wab:detention_rate_hr')
+test('ключи компании: реквизиты, пояс, заметки, детеншен, факторинг, счётчики ИИ', () => {
+  for (const k of ['co_name', 'co_tz', 'co_remit_to', 'broker_note:tql', 'facility_note:x', 'factoring_settings', 'detention_rate_hr', 'gemini_usage', 'ai_month'])
+    assert.equal(isCompanyKey(k), true, k)
   // Ключи установки и кэши — общие.
-  assert.equal(companySettingKey('gemini_api_key', 'wab'), 'gemini_api_key')
-  assert.equal(companySettingKey('open_access', 'wab'), 'open_access')
-  assert.equal(companySettingKey('tiles:overview', 'wab'), 'tiles:overview')
+  for (const k of ['gemini_api_key', 'eld_share_tokens', 'open_access', 'osrm:abc', 'tg_session:1', 'disp_phone:3', 'schema_version'])
+    assert.equal(isCompanyKey(k), false, k)
+})
+
+test('фолбэк на общую settings — только у владельца', () => {
+  assert.equal(fallsBackToGlobal('default'), true)
+  assert.equal(fallsBackToGlobal('demo'), false)
+  assert.equal(fallsBackToGlobal('w1a2b'), false)
 })

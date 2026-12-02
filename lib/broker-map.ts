@@ -75,7 +75,7 @@ async function buildView(): Promise<BrokerMapView> {
   const [trucks, loads, fleetRaw, company] = await Promise.all([
     listTrucks(COMPANY),
     listLoads(COMPANY),
-    sql`SELECT unit, lat, lng, drive_status, updated_at FROM fleet_status`,
+    sql`SELECT unit, lat, lng, drive_status, updated_at FROM fleet_status WHERE company_id = ${COMPANY}`,
     getCompany(COMPANY),
   ])
   const byUnit = new Map((fleetRaw as FS[]).map((f) => [f.unit, f]))

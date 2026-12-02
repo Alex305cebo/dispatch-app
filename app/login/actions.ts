@@ -183,12 +183,13 @@ export async function registerRequest(
   // подтверждать нечего (так же, как вход через Google, app/login/google-actions.ts).
   await ensureSchema()
   const own = await onProductHost()
+  const companyId = newWorkspaceId()
   let userId: number
   try {
     const rows = own
       ? await sql`
           INSERT INTO users (name, email, password_hash, role, company_id)
-          VALUES (${name.trim()}, ${email.trim().toLowerCase()}, ${await hashPassword(password)}, 'dispatcher', ${newWorkspaceId()})
+          VALUES (${name.trim()}, ${email.trim().toLowerCase()}, ${await hashPassword(password)}, 'dispatcher', ${companyId})
           RETURNING id`
       : await sql`
           INSERT INTO users (name, email, password_hash, role, pending_since)
@@ -203,6 +204,9 @@ export async function registerRequest(
   await saveBirthday(userId, birthday)
   await setSetting(`consent:${userId}`, new Date().toISOString())
   if (own) {
+    // Пробный период 14 дней — с заведения кабинета (lib/billing.ts).
+    const { ensureCompany } = await import('@/lib/billing')
+    await ensureCompany(companyId)
     await startSession(userId, true)
     await logAudit(name.trim())
     return { entered: true }
@@ -252,8 +256,13 @@ export async function signIn(
     // продукта превращаем в свой кабинет: в компанию владельца человек так не попадает,
     // а ждать подтверждения пустого кабинета незачем.
     if (!(await onProductHost()) || user.company_id !== 'default') return { error: t(locale, 'login.error.pending') }
-    await sql`UPDATE users SET company_id = ${newWorkspaceId()}, pending_since = NULL
+    const companyId = newWorkspaceId()
+    const moved = await sql`UPDATE users SET company_id = ${companyId}, pending_since = NULL
               WHERE id = ${user.id} AND pending_since IS NOT NULL AND company_id = 'default'`
+    if (moved.affectedRows) {
+      const { ensureCompany } = await import('@/lib/billing')
+      await ensureCompany(companyId)
+    }
   }
   await startSession(user.id, remember)
   await logAudit(user.name)

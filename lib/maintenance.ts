@@ -267,18 +267,15 @@ export async function todoDocCounts(companyId: CompanyId): Promise<Map<number, n
   return new Map((rows as { truck_id: number; n: number }[]).map((r) => [r.truck_id, Number(r.n)]))
 }
 
-// Unscoped by company on purpose: fleet_status is keyed by trucks.number (a plain
-// TEXT unit id from the ELD), not truck_id, and demo trucks are seeded with numbers
-// that can never collide with a real unit (lib/demo.ts) — so a demo truck simply never
-// finds a match here, same as any truck with no ELD connected.
-//
-// Совпадение номеров между кабинетами — другое дело: трак «101» в своём кабинете
-// диспетчера не должен находить машину владельца с тем же номером. Поэтому кабинет
-// получает пустую карту позиций (lib/company.ts, seesFleetGps).
+// fleet_status — по компании и номеру юнита (с 12/01/26 ключ составной): трак «101» в
+// своём кабинете диспетчера не находит машину владельца с тем же номером. У кабинета
+// своего ELD пока нет (docs/saas-tiers-plan.md P3), поэтому ему и запрос не нужен —
+// пустая карта позиций (lib/company.ts, seesFleetGps).
 export async function fleetStatusByUnit(): Promise<Map<string, FleetStatus>> {
   const { companyScope } = await import('./session.ts')
-  if (!seesFleetGps(await companyScope())) return new Map()
-  const rows = await sql`SELECT * FROM fleet_status`
+  const companyId = await companyScope()
+  if (!seesFleetGps(companyId)) return new Map()
+  const rows = await sql`SELECT * FROM fleet_status WHERE company_id = ${companyId}`
   return new Map(
     rows.map((r: any) => [
       r.unit,

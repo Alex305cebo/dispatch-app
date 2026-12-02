@@ -108,11 +108,15 @@ export async function signInWithGoogle(idToken: string): Promise<GoogleResult> {
   if (!first && isProductHost(h.get('x-forwarded-host') ?? h.get('host'))) {
     // Роль — диспетчер: Админка (люди, ключи, журнал) принадлежит установке, а в
     // своём кабинете ему и так доступно всё, что нужно для работы с грузами.
+    const companyId = newWorkspaceId()
     const made = (await sql`
       INSERT INTO users (name, email, password_hash, role, company_id)
-      VALUES (${g.name}, ${g.email}, '', 'dispatcher', ${newWorkspaceId()})
+      VALUES (${g.name}, ${g.email}, '', 'dispatcher', ${companyId})
       RETURNING id`) as { id: number }[]
     const uid = made[0]!.id
+    // Пробный период 14 дней — с первого входа (lib/billing.ts, lib/plans.ts).
+    const { ensureCompany } = await import('@/lib/billing')
+    await ensureCompany(companyId)
     await setSetting(`consent:${uid}`, new Date().toISOString())
     await startSession(uid)
     await logAudit(g.name)

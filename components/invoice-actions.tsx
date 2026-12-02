@@ -8,6 +8,7 @@ import Link from 'next/link'
 import { useRouter } from 'next/navigation'
 import { generateInvoice, removeInvoice, saveCompany } from '@/app/actions'
 import type { Company } from '@/lib/invoice'
+import { DEFAULT_TIME_ZONE, TIME_ZONES } from '@/lib/tz-options'
 import { notify } from '@/lib/notify'
 import { useLocale } from '@/components/locale-provider'
 import { t } from '@/lib/i18n'
@@ -135,10 +136,11 @@ export function PayChipView({ pay, className }: { pay: PayChip; className: strin
   )
 }
 
-export function CompanyForm({ initial }: { initial: Company }) {
+export function CompanyForm({ initial, tz: initialTz = DEFAULT_TIME_ZONE }: { initial: Company; tz?: string }) {
   const router = useRouter()
   const locale = useLocale()
   const [c, setC] = useState<Company>(initial)
+  const [tz, setTz] = useState(initialTz)
   const [pending, start] = useTransition()
   const f = (k: keyof Company) => (e: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) =>
     setC({ ...c, [k]: e.target.value })
@@ -174,11 +176,22 @@ export function CompanyForm({ initial }: { initial: Company }) {
           {t(locale, 'finances.form.remitToHint')}
         </span>
       </label>
+      <label>
+        <span className="mb-1 block text-xs text-t2 font-medium">{t(locale, 'finances.form.tz')}</span>
+        <select value={tz} onChange={(e) => setTz(e.target.value)} className={input}>
+          {TIME_ZONES.map((z) => (
+            <option key={z.id} value={z.id}>
+              {z.label}
+            </option>
+          ))}
+        </select>
+        <span className="mt-1 block text-xs leading-relaxed text-t3">{t(locale, 'finances.form.tzHint')}</span>
+      </label>
       <div className="sm:col-span-2">
         <Button variant="primary" disabled={pending}
           onClick={() =>
             start(async () => {
-              const res = await saveCompany(c)
+              const res = await saveCompany(c, tz)
               if (res?.error) notify('error', res.error)
               else {
                 notify('ok', t(locale, 'finances.form.saved'))

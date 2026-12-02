@@ -11,6 +11,18 @@ import { sql } from './db'
 import { fmcsaKey } from './keys.ts'
 import { t, type Locale } from './i18n.ts'
 import { mcGrantDate } from './safer.ts'
+import { OWNER_COMPANY, type CompanyId } from './company.ts'
+
+/** Чей кэш брокеров читаем и пишем: компания из сессии запроса; вне запроса (крон,
+ * бот Telegram) — владельца. Тот же заголовок, что читает lib/settings.ts. */
+async function cacheCompany(): Promise<CompanyId> {
+  try {
+    const { headers } = await import('next/headers')
+    return (await headers()).get('x-company-id') || OWNER_COMPANY
+  } catch {
+    return OWNER_COMPANY
+  }
+}
 
 /** Чужая служба не должна держать наш ответ: без срока один зависший запрос
  * превращается в бесконечную загрузку страницы. 8 секунд — потолок, после
@@ -192,10 +204,12 @@ async function buildFromRecord(mc: string | null, rec: any): Promise<BrokerCheck
 
   if (mc) {
     // Дата выдачи MC не меняется: не ответили открытые данные — в кэше остаётся прежняя.
+    // Кэш — по компании (lib/brokers.ts объясняет почему).
+    const companyId = await cacheCompany()
     await sql`
-      INSERT INTO brokers (mc, legal_name, dba_name, dot_number, authority_status,
+      INSERT INTO brokers (company_id, mc, legal_name, dba_name, dot_number, authority_status,
                            bond_on_file, authority_granted, address, phone, raw, checked_at)
-      VALUES (${mc}, ${base.legalName}, ${base.dbaName}, ${base.dotNumber}, ${base.authorityStatus},
+      VALUES (${companyId}, ${mc}, ${base.legalName}, ${base.dbaName}, ${base.dotNumber}, ${base.authorityStatus},
               ${base.bondOnFile}, ${base.authorityGranted}, ${base.address}, ${base.phone},
               ${JSON.stringify(rec)}, NOW(6))
       ON DUPLICATE KEY UPDATE
@@ -221,7 +235,8 @@ export async function checkBroker(
   // DATE — строкой yyyy-mm-dd: драйвер отдаёт его объектом Date, и String(Date).slice(0, 10)
   // давал «Fri Mar 15» — флаг «молодой MC» по такой дате не срабатывал.
   const cachedRow = (
-    await sql`SELECT raw, CAST(authority_granted AS CHAR) AS authority_granted, checked_at FROM brokers WHERE mc = ${mc}`
+    await sql`SELECT raw, CAST(authority_granted AS CHAR) AS authority_granted, checked_at FROM brokers
+              WHERE company_id = ${await cacheCompany()} AND mc = ${mc}`
   )[0] as any
   const fresh =
     cachedRow?.raw && Date.now() - new Date(cachedRow.checked_at).getTime() < 24 * 60 * 60 * 1000

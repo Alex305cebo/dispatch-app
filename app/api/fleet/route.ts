@@ -38,10 +38,11 @@ export async function POST(req: NextRequest) {
   for (const r of list) {
     const unit = String(r.unit ?? r.vehicleUnit ?? '').trim()
     if (!unit) continue
+    // Расширение — у владельца установки (lib/eld.ts GPS_COMPANY): его парк, его строки.
     await sql`
       INSERT INTO fleet_status
-        (unit, driver_name, hos_percent, drive_status, location, lat, lng, eld_seen, updated_at)
-      VALUES (${unit}, ${r.driverName ?? null}, ${r.hosPercent ?? null}, ${r.driveStatus ?? null},
+        (company_id, unit, driver_name, hos_percent, drive_status, location, lat, lng, eld_seen, updated_at)
+      VALUES ('default', ${unit}, ${r.driverName ?? null}, ${r.hosPercent ?? null}, ${r.driveStatus ?? null},
               ${r.location ?? null}, ${r.lat ?? null}, ${r.lng ?? null}, ${r.eldSeen ?? null}, NOW(6))
       ON DUPLICATE KEY UPDATE
         driver_name = VALUES(driver_name), hos_percent = VALUES(hos_percent),

@@ -3,7 +3,8 @@ import { getCurrentUser } from '@/lib/session'
 import { redirect } from 'next/navigation'
 import { ProfileSettings } from '@/components/profile-settings'
 import { tilesEnabled } from '@/lib/tiles'
-import { dispatcherPhoneKey, getSetting } from '@/lib/settings'
+import { companyTimeZone, dispatcherPhoneKey, getSetting } from '@/lib/settings'
+import { DEFAULT_TIME_ZONE } from '@/lib/tz-options'
 import { getCompany } from '@/lib/invoice'
 import { CompanyForm } from '@/components/invoice-actions'
 import { Info } from '@/components/info'
@@ -35,11 +36,12 @@ export default async function AdminPage() {
   if (!user) redirect('/')
   const locale = await getLocale()
   const admin = user.role === 'admin' && !user.isWorkspace
-  const [tiles, myPhone, co, alertRaw] = await Promise.all([
+  const [tiles, myPhone, co, alertRaw, tz] = await Promise.all([
     tilesEnabled(),
     getSetting(dispatcherPhoneKey(user.id)),
     getCompany().catch(() => null),
     getSetting(alertPrefsKey(user.id)).catch(() => null),
+    companyTimeZone().catch(() => DEFAULT_TIME_ZONE),
   ])
   const profile = (
     <section id="profile" className="scroll-mt-4 panel p-5">
@@ -62,6 +64,17 @@ export default async function AdminPage() {
       <main className="page">
         <PageHeader title={t(locale, 'admin.title')} subtitle={t(locale, 'admin.profileSubtitle')} />
         {profile}
+        {/* Свой кабинет (lib/company.ts): реквизиты для счёта и часовой пояс — его
+            собственные (company_settings), а другого места их вписать у кабинета нет. */}
+        {user.isWorkspace && co && (
+          <section id="company" className="scroll-mt-4 panel mt-4 p-5">
+            <h2 className="mb-3 flex items-center gap-1.5 text-base leading-6 font-semibold text-t1">
+              {t(locale, 'admin.companyHeading')}
+              <Info text={t(locale, 'admin.companyInfo')} />
+            </h2>
+            <CompanyForm initial={co} tz={tz} />
+          </section>
+        )}
       </main>
     )
   }
@@ -138,7 +151,7 @@ export default async function AdminPage() {
           {t(locale, 'admin.companyHeading')}
           <Info text={t(locale, 'admin.companyInfo')} />
         </h2>
-        <CompanyForm initial={company} />
+        <CompanyForm initial={company} tz={tz} />
       </section>
       <section className="panel mt-4 p-5" data-tour="keys">
         <h2 className="mb-3 flex items-center gap-1.5 text-base leading-6 font-semibold text-t1">

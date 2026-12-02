@@ -76,7 +76,20 @@ async function aiGuard(): Promise<{ error: string } | null> {
   const user = await getCurrentUser()
   if (!user) return { error: t(await getLocale(), 'actions.signInRequired') }
   if (user.isDemo) return { error: t(await getLocale(), 'actions.demoAiOff') }
-  if (user.isWorkspace) return { error: t(await getLocale(), 'actions.workspaceAiOff') }
+  // Кабинет: ИИ — по тарифу и в пределах месячного лимита (lib/billing.ts).
+  if (user.isWorkspace) {
+    const { aiAllowance } = await import('@/lib/billing')
+    const a = await aiAllowance(user.companyId)
+    if (!a.ok) {
+      const locale = await getLocale()
+      return {
+        error:
+          a.why === 'off'
+            ? t(locale, 'billing.aiOff')
+            : t(locale, 'billing.aiLimit').replace('{used}', String(a.used)).replace('{limit}', String(a.limit)),
+      }
+    }
+  }
   return null
 }
 
@@ -720,9 +733,8 @@ async function autoAdvanceLoadStatuses(): Promise<void> {
            l.pickup_arrived_at, l.delivery_arrived_at, f.lat, f.lng, f.eld_seen
     FROM loads l
     JOIN trucks t ON t.id = l.truck_id
-    JOIN fleet_status f ON f.unit = t.number
-    WHERE l.status IN ('booked', 'in_transit') AND f.lat IS NOT NULL AND f.lng IS NOT NULL
-      AND t.company_id IN ('default', 'demo')`) as {
+    JOIN fleet_status f ON f.unit = t.number AND f.company_id = t.company_id
+    WHERE l.status IN ('booked', 'in_transit') AND f.lat IS NOT NULL AND f.lng IS NOT NULL`) as {
     id: number
     status: 'booked' | 'in_transit'
     origin: string | null
@@ -841,12 +853,17 @@ export async function removeInvoice(loadId: number): Promise<{ error: string } |
  * real invoice) — so unlike everything else in this file, capability alone isn't
  * enough here: the demo account is blocked outright, whatever its capabilities say,
  * so a public demo visitor can never overwrite the real business's invoice letterhead. */
-export async function saveCompany(c: Company): Promise<{ error: string } | void> {
+export async function saveCompany(c: Company, tz?: string): Promise<{ error: string } | void> {
   const denied = await assertCan('finances')
   if (denied) return denied
+  // Витрина и кабинет без оплаты — только чтение (lib/session.ts demoReadOnly).
+  const ro = await writeGuard()
+  if (ro) return ro
   const locale = await getLocale()
-  if ((await companyScope()) === 'demo') return { error: t(locale, 'actions.demoReadOnly') }
   if (!c.name.trim() || !c.mcdot.trim()) return { error: t(locale, 'actions.needNameAndMcDot') }
+  const { isTimeZone } = await import('@/lib/tz-options')
+  // Реквизиты и пояс — ключи компании (lib/company.ts): у кабинета в company_settings
+  // под его id, у владельца — как раньше.
   await Promise.all([
     setSetting('co_name', c.name.trim()),
     setSetting('co_owner', c.owner.trim()),
@@ -855,9 +872,12 @@ export async function saveCompany(c: Company): Promise<{ error: string } | void>
     setSetting('co_email', c.email.trim()),
     setSetting('co_phone', c.phone.trim()),
     setSetting('co_remit_to', c.remitTo.trim()),
+    ...(isTimeZone(tz) ? [setSetting('co_tz', tz)] : []),
   ])
   revalidatePath('/docs')
   revalidatePath('/trucks')
+  revalidatePath('/admin')
+  revalidatePath('/', 'layout')
 }
 
 export type NewLoad = QrLoad & { source: 'manual' | 'qr'; truckId: number }
@@ -966,7 +986,7 @@ async function deadheadCheck(
   if (!from) {
     const rows = (await sql`
       SELECT fs.lat, fs.lng, fs.location FROM trucks t
-      LEFT JOIN fleet_status fs ON fs.unit = t.number AND t.company_id IN ('default', 'demo')
+      LEFT JOIN fleet_status fs ON fs.unit = t.number AND fs.company_id = t.company_id
       WHERE t.id = ${truckId} AND t.company_id = ${companyId}`) as {
       lat: number | null
       lng: number | null
@@ -1571,7 +1591,7 @@ export async function setStatus(id: number, status: LoadStatus): Promise<{ error
   // полосой тоже нельзя, если оплата записана, — иначе учёт и статус разойдутся.
   if (status === 'paid') return { error: t(await getLocale(), 'payments.err.useFinances') }
   {
-    const pay = (await sql`SELECT stage FROM load_payments WHERE load_id = ${id}`) as { stage: string }[]
+    const pay = (await sql`SELECT stage FROM load_payments WHERE load_id = ${id} AND company_id = ${await companyScope()}`) as { stage: string }[]
     if (pay[0] && ['funded', 'closed', 'paid'].includes(pay[0].stage))
       return { error: t(await getLocale(), 'payments.err.paidInFinances') }
   }
@@ -2497,9 +2517,9 @@ const cleanTime = (v: string | null | undefined) => (v && /^\d{2}:\d{2}$/.test(v
 
 /** Замена масла с пробегом двигает счётчик масла трака — но только вперёд: запись
  * задним числом (старая замена, внесённая сегодня) не откатывает его к старому пробегу. */
-async function bumpOilCounter(truckId: number, odometer: number) {
+async function bumpOilCounter(companyId: CompanyId, truckId: number, odometer: number) {
   await sql`
-    INSERT INTO truck_meta (truck_id, oil_last_odometer) VALUES (${truckId}, ${odometer})
+    INSERT INTO truck_meta (truck_id, company_id, oil_last_odometer) VALUES (${truckId}, ${companyId}, ${odometer})
     ON DUPLICATE KEY UPDATE oil_last_odometer = GREATEST(COALESCE(oil_last_odometer, 0), ${odometer})`
 }
 
@@ -2508,18 +2528,19 @@ export async function addMaintenance(truckId: number, m: MaintenanceInput): Prom
   if (ro) return ro
   const locale = await getLocale()
   if (!m.title.trim()) return { error: t(locale, 'actions.sayWhatWasDone') }
-  if (!(await truckBelongs(await companyScope(), truckId))) return { error: t(locale, 'actions.truckNotFound') }
+  const companyId = await companyScope()
+  if (!(await truckBelongs(companyId, truckId))) return { error: t(locale, 'actions.truckNotFound') }
   const oil = m.kind === 'oil'
   let id: number
   try {
     const rows = await sql`
-      INSERT INTO truck_maintenance (truck_id, kind, title, notes, cost, odometer, done_at, done_time, shop, is_oil)
-      VALUES (${truckId}, ${oil ? 'service' : m.kind}, ${m.title.trim()}, ${m.notes.trim() || null},
+      INSERT INTO truck_maintenance (truck_id, company_id, kind, title, notes, cost, odometer, done_at, done_time, shop, is_oil)
+      VALUES (${truckId}, ${companyId}, ${oil ? 'service' : m.kind}, ${m.title.trim()}, ${m.notes.trim() || null},
               ${m.cost}, ${m.odometer}, ${m.doneAt}, ${cleanTime(m.doneTime)}, ${m.shop?.trim() || null}, ${oil ? 1 : 0})
       RETURNING id`
     id = (rows[0] as { id: number }).id
     // Замена масла в журнале и есть точка сброса счётчика — одна запись, два действия.
-    if (m.odometer !== null && (oil || (m.kind === 'service' && /масл|oil/i.test(m.title)))) await bumpOilCounter(truckId, m.odometer)
+    if (m.odometer !== null && (oil || (m.kind === 'service' && /масл|oil/i.test(m.title)))) await bumpOilCounter(companyId, truckId, m.odometer)
   } catch (e) {
     return { error: humanError(e, locale) }
   }
@@ -2534,15 +2555,16 @@ export async function updateMaintenance(id: number, truckId: number, m: Maintena
   if (ro) return ro
   const locale = await getLocale()
   if (!m.title.trim()) return { error: t(locale, 'actions.sayWhatWasDone') }
-  if (!(await truckBelongs(await companyScope(), truckId))) return { error: t(locale, 'actions.truckNotFound') }
+  const companyId = await companyScope()
+  if (!(await truckBelongs(companyId, truckId))) return { error: t(locale, 'actions.truckNotFound') }
   const oil = m.kind === 'oil'
   try {
     await sql`
       UPDATE truck_maintenance SET kind = ${oil ? 'service' : m.kind}, title = ${m.title.trim()},
         notes = ${m.notes.trim() || null}, cost = ${m.cost}, odometer = ${m.odometer}, done_at = ${m.doneAt},
         done_time = ${cleanTime(m.doneTime)}, shop = ${m.shop?.trim() || null}, is_oil = ${oil ? 1 : 0}
-      WHERE id = ${id} AND truck_id = ${truckId}`
-    if (oil && m.odometer !== null) await bumpOilCounter(truckId, m.odometer)
+      WHERE id = ${id} AND truck_id = ${truckId} AND company_id = ${companyId}`
+    if (oil && m.odometer !== null) await bumpOilCounter(companyId, truckId, m.odometer)
   } catch (e) {
     return { error: humanError(e, locale) }
   }
@@ -2717,10 +2739,11 @@ export async function addTodo(
   if (ro) return ro
   const locale = await getLocale()
   if (!title.trim()) return { error: t(locale, 'actions.sayWhatToFix') }
-  if (!(await truckBelongs(await companyScope(), truckId))) return { error: t(locale, 'actions.truckNotFound') }
+  const companyId = await companyScope()
+  if (!(await truckBelongs(companyId, truckId))) return { error: t(locale, 'actions.truckNotFound') }
   try {
-    await sql`INSERT INTO truck_todos (truck_id, title, priority)
-              VALUES (${truckId}, ${title.trim()}, ${priority})`
+    await sql`INSERT INTO truck_todos (truck_id, company_id, title, priority)
+              VALUES (${truckId}, ${companyId}, ${title.trim()}, ${priority})`
   } catch (e) {
     return { error: humanError(e, locale) }
   }
@@ -2813,7 +2836,8 @@ export async function saveDriverInfo(
   const ro = await writeGuard()
   if (ro) return ro
   const locale = await getLocale()
-  if (!(await truckBelongs(await companyScope(), truckId))) return { error: t(locale, 'actions.truckNotFound') }
+  const companyId = await companyScope()
+  if (!(await truckBelongs(companyId, truckId))) return { error: t(locale, 'actions.truckNotFound') }
   try {
     await sql`UPDATE trucks SET driver_name = ${d.name.trim() || null} WHERE id = ${truckId}`
     // Номер трака стирать нельзя: по нему GPS находит машину (fleet_status.unit).
@@ -2826,8 +2850,8 @@ export async function saveDriverInfo(
     const trailer = d.trailerNumber?.trim() ?? null
     const vin = d.vin?.trim() ?? null
     await sql`
-      INSERT INTO truck_meta (truck_id, driver_phone, cdl_expiry, medcard_expiry, trailer_number, vin)
-      VALUES (${truckId}, ${d.phone.trim() || null}, ${d.cdlExpiry || null}, ${d.medcardExpiry || null},
+      INSERT INTO truck_meta (truck_id, company_id, driver_phone, cdl_expiry, medcard_expiry, trailer_number, vin)
+      VALUES (${truckId}, ${companyId}, ${d.phone.trim() || null}, ${d.cdlExpiry || null}, ${d.medcardExpiry || null},
               ${trailer}, ${vin})
       ON DUPLICATE KEY UPDATE
         driver_phone   = VALUES(driver_phone),
@@ -2856,13 +2880,14 @@ export async function saveDriverPhoto(truckId: number, fd: FormData): Promise<{ 
   if (!(file instanceof File) || file.size === 0) return { error: t(locale, 'actions.noFileSelected') }
   if (file.size > MAX_PHOTO_BYTES) return { error: t(locale, 'actions.fileOver4mb') }
   if (!file.type.startsWith('image/')) return { error: t(locale, 'actions.needImage') }
-  if (!(await truckBelongs(await companyScope(), truckId))) return { error: t(locale, 'actions.truckNotFound') }
+  const companyId = await companyScope()
+  if (!(await truckBelongs(companyId, truckId))) return { error: t(locale, 'actions.truckNotFound') }
 
   const hex = (await shrinkPhoto(Buffer.from(await file.arrayBuffer()), 512)).toString('hex')
   try {
     await sql`
-      INSERT INTO truck_meta (truck_id, driver_photo, driver_photo_mime)
-      VALUES (${truckId}, UNHEX(${hex}), 'image/jpeg')
+      INSERT INTO truck_meta (truck_id, company_id, driver_photo, driver_photo_mime)
+      VALUES (${truckId}, ${companyId}, UNHEX(${hex}), 'image/jpeg')
       ON DUPLICATE KEY UPDATE
         driver_photo      = VALUES(driver_photo),
         driver_photo_mime = VALUES(driver_photo_mime)`
@@ -2883,13 +2908,14 @@ export async function saveTruckPhoto(truckId: number, fd: FormData): Promise<{ e
   if (!(file instanceof File) || file.size === 0) return { error: t(locale, 'actions.noFileSelected') }
   if (file.size > MAX_PHOTO_BYTES) return { error: t(locale, 'actions.fileOver4mb') }
   if (!file.type.startsWith('image/')) return { error: t(locale, 'actions.needImage') }
-  if (!(await truckBelongs(await companyScope(), truckId))) return { error: t(locale, 'actions.truckNotFound') }
+  const companyId = await companyScope()
+  if (!(await truckBelongs(companyId, truckId))) return { error: t(locale, 'actions.truckNotFound') }
 
   const hex = (await shrinkPhoto(Buffer.from(await file.arrayBuffer()), 1200)).toString('hex')
   try {
     await sql`
-      INSERT INTO truck_meta (truck_id, truck_photo, truck_photo_mime)
-      VALUES (${truckId}, UNHEX(${hex}), 'image/jpeg')
+      INSERT INTO truck_meta (truck_id, company_id, truck_photo, truck_photo_mime)
+      VALUES (${truckId}, ${companyId}, UNHEX(${hex}), 'image/jpeg')
       ON DUPLICATE KEY UPDATE
         truck_photo      = VALUES(truck_photo),
         truck_photo_mime = VALUES(truck_photo_mime),
@@ -2908,11 +2934,12 @@ export async function saveTruckModel(truckId: number, model: string | null): Pro
   const locale = await getLocale()
   const { isTruckModel } = await import('@/lib/truck-models')
   if (model !== null && !isTruckModel(model)) return { error: 'bad model' }
-  if (!(await truckBelongs(await companyScope(), truckId))) return { error: t(locale, 'actions.truckNotFound') }
+  const companyId = await companyScope()
+  if (!(await truckBelongs(companyId, truckId))) return { error: t(locale, 'actions.truckNotFound') }
   try {
     await sql`
-      INSERT INTO truck_meta (truck_id, truck_model)
-      VALUES (${truckId}, ${model})
+      INSERT INTO truck_meta (truck_id, company_id, truck_model)
+      VALUES (${truckId}, ${companyId}, ${model})
       ON DUPLICATE KEY UPDATE
         truck_model      = VALUES(truck_model),
         truck_photo      = NULL,
@@ -2927,16 +2954,17 @@ export async function saveTruckMeta(truckId: number, m: TruckMetaInput): Promise
   const ro = await writeGuard()
   if (ro) return ro
   const locale = await getLocale()
-  if (!(await truckBelongs(await companyScope(), truckId))) return { error: t(locale, 'actions.truckNotFound') }
+  const companyId = await companyScope()
+  if (!(await truckBelongs(companyId, truckId))) return { error: t(locale, 'actions.truckNotFound') }
   try {
     await sql`
-      INSERT INTO truck_meta (truck_id, vin, plate, trailer_number, year, make, model,
+      INSERT INTO truck_meta (truck_id, company_id, vin, plate, trailer_number, year, make, model,
                               oil_interval_mi, oil_last_odometer, driver_phone, notes,
                               registration_expiry, inspection_expiry, insurance_expiry,
                               cdl_expiry, medcard_expiry,
                               home_state, home_from, home_to, week_target_miles, week_target_gross, avoid_states,
                               target_rpm)
-      VALUES (${truckId}, ${m.vin.trim() || null}, ${m.plate.trim() || null},
+      VALUES (${truckId}, ${companyId}, ${m.vin.trim() || null}, ${m.plate.trim() || null},
               ${m.trailerNumber.trim() || null}, ${m.year},
               ${m.make.trim() || null}, ${m.model.trim() || null}, ${m.oilIntervalMi},
               ${m.oilLastOdometer}, ${m.driverPhone.trim() || null}, ${m.notes.trim() || null},
@@ -2974,6 +3002,15 @@ export async function addTruck(t: TruckInput): Promise<{ error: string } | void>
   const denied = await assertCan('edit_trucks')
   if (denied) return denied
   t = finiteTruck(t)
+  // Лимит траков тарифа (lib/plans.ts) — у кабинета; владелец и витрина без лимита.
+  const companyId = await companyScope()
+  const { canAddTruck } = await import('@/lib/billing')
+  const room = await canAddTruck(companyId)
+  // `t` здесь — трак (параметр), словарь — через модуль.
+  if (!room.ok) {
+    const { t: tr } = await import('@/lib/i18n')
+    return { error: tr(await getLocale(), 'billing.truckLimit').replace('{n}', String(room.max)) }
+  }
   const cpm = t.driverPay.mode === 'cpm' ? t.driverPay.centsPerMile : null
   const pct = t.driverPay.mode === 'percent' ? t.driverPay.percentOfGross : null
   let id: number
@@ -2986,7 +3023,7 @@ export async function addTruck(t: TruckInput): Promise<{ error: string } | void>
       VALUES (${t.number || 'Трак'}, ${t.number}, ${t.driverName}, ${t.mpg},
               ${t.fuelPricePerGallon}, ${t.driverPay.mode}, ${cpm}, ${pct},
               ${t.truckPaymentPerDay}, ${t.insurancePerDay}, ${t.eldPermitsPerDay},
-              ${t.maintenanceCostPerMile}, ${t.factoringPercent}, ${t.dispatchPercent}, ${await companyScope()})
+              ${t.maintenanceCostPerMile}, ${t.factoringPercent}, ${t.dispatchPercent}, ${companyId})
       RETURNING id`
     id = (rows[0] as { id: number }).id
   } catch (e) {
@@ -3016,7 +3053,7 @@ export async function truckTripHistory(
   const unit = rows[0]?.number
   if (!unit || !seesFleetGps(companyId)) return { legs: [] }
   const { tripHistory } = await import('@/lib/eld')
-  return { legs: await tripHistory(unit, hours) }
+  return { legs: await tripHistory(unit, hours, companyId) }
 }
 
 /** Title and mime of one document, so a viewer can open in a modal instead of a page.
@@ -3251,7 +3288,8 @@ export async function readBoardScreenshot(
   const who = await getCurrentUser()
   if (!who) return { error: t(locale, 'actions.signInRequired') }
   if (who.isDemo) return { error: t(locale, 'plan.boardDemo') }
-  if (who.isWorkspace) return { error: t(locale, 'actions.workspaceAiOff') }
+  const off = await aiGuard()
+  if (off) return off
   // Список DAT не влезает в один экран — до четырёх скриншотов за раз.
   const files = fd
     .getAll('file')
@@ -3379,7 +3417,7 @@ export async function addTruckFromEld(unit: string): Promise<{ error: string } |
   try {
     const dup = await sql`SELECT id FROM trucks WHERE company_id = ${companyId} AND number = ${number}`
     if (dup[0]) return { id: (dup[0] as { id: number }).id }
-    const fs = (await sql`SELECT driver_name FROM fleet_status WHERE unit = ${number}`)[0] as
+    const fs = (await sql`SELECT driver_name FROM fleet_status WHERE unit = ${number} AND company_id = ${companyId}`)[0] as
       { driver_name: string | null } | undefined
     // Водитель в ELD — «Фамилия Имя»; в парке принято «Имя Фамилия».
     const driver = (fs?.driver_name ?? '').trim().split(/\s+/).reverse().join(' ')

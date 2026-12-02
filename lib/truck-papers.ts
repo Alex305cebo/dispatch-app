@@ -80,9 +80,12 @@ export async function writePaperDate(
   if (col) {
     const name = META_SQL_COLUMN[col]
     // Имя колонки — из закрытого списка META_SQL_COLUMN, значение — параметром.
+    // company_id — из трака: новая строка паспорта принадлежит его компании.
     await sql.query(
-      `INSERT INTO truck_meta (truck_id, ${name}) VALUES (?, ?) ON DUPLICATE KEY UPDATE ${name} = VALUES(${name})`,
-      [truckId, date],
+      `INSERT INTO truck_meta (truck_id, company_id, ${name})
+       SELECT id, company_id, ? FROM trucks WHERE id = ?
+       ON DUPLICATE KEY UPDATE ${name} = VALUES(${name})`,
+      [date, truckId],
     )
   }
   if (docId != null) {

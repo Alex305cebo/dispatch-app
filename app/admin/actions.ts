@@ -12,6 +12,9 @@ import { capabilitiesFor, setUserCapability } from '@/lib/capabilities-server'
 import { getLocale } from '@/lib/i18n-server'
 import { t } from '@/lib/i18n'
 import { todayEt } from '@/lib/payments'
+import { withFreshSchema } from '@/lib/install'
+import { isWorkspace } from '@/lib/company'
+import { billingState, isPlanId, type PlanId } from '@/lib/plans'
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/
 const CAP_KEYS = new Set(CAPABILITIES.map((c) => c.key))
@@ -125,39 +128,100 @@ export type Workspace = {
   disabledAt: string | null
   trucks: number
   loads: number
+  /** Кабинет (company_id) и его тариф (lib/plans.ts). */
+  companyId: string
+  plan: PlanId
+  /** До какого числа пробный период или оплата (ISO) — null: бессрочно / не задано. */
+  until: string | null
+  /** Активен ли кабинет сейчас (false — только чтение). */
+  active: boolean
+  /** Платит через Stripe (есть клиент Stripe). */
+  stripe: boolean
+  note: string
 }
 
-/** Свои кабинеты диспетчеров (lib/company.ts) — кто завёл и сколько в нём работы.
- * Данные кабинета владелец здесь не видит и не правит: только кто и что включён. */
+/** Свои кабинеты диспетчеров (lib/company.ts) — кто завёл, сколько в нём работы и на
+ * каком тарифе. Данные кабинета владелец здесь не видит и не правит: только кто, что
+ * включён и тариф. */
 export async function listWorkspaces(): Promise<Workspace[]> {
   await assertAdmin()
-  const rows = (await sql`
-    SELECT u.id, u.name, u.email, u.created_at, u.disabled_at,
+  const rows = (await withFreshSchema(
+    () => sql`
+    SELECT u.id, u.name, u.email, u.created_at, u.disabled_at, u.company_id,
+           c.plan, c.trial_ends_at, c.paid_until, c.stripe_customer_id, c.note,
            (SELECT count(*) FROM trucks t WHERE t.company_id = u.company_id) AS trucks,
            (SELECT count(*) FROM loads l WHERE l.company_id = u.company_id) AS loads
     FROM users u
+    LEFT JOIN companies c ON c.id = u.company_id
     WHERE u.is_demo = FALSE AND u.company_id <> 'default'
     ORDER BY u.created_at DESC
-    LIMIT 500`) as {
+    LIMIT 500`,
+  )) as {
     id: number
     name: string
     email: string
     created_at: string | Date
     disabled_at: string | Date | null
+    company_id: string
+    plan: string | null
+    trial_ends_at: string | Date | null
+    paid_until: string | Date | null
+    stripe_customer_id: string | null
+    note: string | null
     trucks: number
     loads: number
   }[]
-  return rows.map((r) => ({
-    userId: Number(r.id),
-    name: r.name,
-    email: r.email,
-    // День заведения — по ET и уже строкой YYYY-MM-DD: между сервером и браузером
-    // только ISO-днём, иначе гидрация расходится.
-    createdAt: todayEt(new Date(r.created_at)),
-    disabledAt: r.disabled_at ? new Date(r.disabled_at).toISOString() : null,
-    trucks: Number(r.trucks),
-    loads: Number(r.loads),
-  }))
+  const iso = (v: string | Date | null) => (v ? new Date(v).toISOString() : null)
+  return rows.map((r) => {
+    const state = billingState(
+      r.plan ? { plan: isPlanId(r.plan) ? r.plan : 'trial', trialEndsAt: iso(r.trial_ends_at), paidUntil: iso(r.paid_until) } : null,
+    )
+    return {
+      userId: Number(r.id),
+      name: r.name,
+      email: r.email,
+      // День заведения — по ET и уже строкой YYYY-MM-DD: между сервером и браузером
+      // только ISO-днём, иначе гидрация расходится.
+      createdAt: todayEt(new Date(r.created_at)),
+      disabledAt: r.disabled_at ? new Date(r.disabled_at).toISOString() : null,
+      trucks: Number(r.trucks),
+      loads: Number(r.loads),
+      companyId: r.company_id,
+      plan: state.plan,
+      until: state.plan === 'trial' ? iso(r.trial_ends_at) : iso(r.paid_until),
+      active: state.active,
+      stripe: !!r.stripe_customer_id,
+      note: r.note ?? '',
+    }
+  })
+}
+
+/**
+ * Тариф кабинета руками: для тех, кто платит не через Stripe (счёт, перевод, своя
+ * установка), и чтобы продлить пробный период. Дата — ГГГГ-ММ-ДД или пусто: у пробного
+ * это конец пробного периода, у Starter/Pro — до какого числа оплачено (пусто —
+ * бессрочно), у отменённого — когда доступ кончается.
+ */
+export async function setWorkspacePlan(
+  companyId: string,
+  plan: string,
+  until: string,
+  note: string,
+): Promise<{ error: string } | void> {
+  await assertAdmin()
+  const locale = await getLocale()
+  if (!isWorkspace(companyId) || !isPlanId(plan)) return { error: t(locale, 'admin.err.adminOnly') }
+  const day = until.trim()
+  if (day && !/^\d{4}-\d{2}-\d{2}$/.test(day)) return { error: t(locale, 'admin.ws.badDate') }
+  // Конец дня по ET: «до 15-го» значит весь 15-й день включительно.
+  const at = day ? new Date(`${day}T23:59:59-05:00`).toISOString() : null
+  const { setCompanyPlan } = await import('@/lib/billing')
+  await setCompanyPlan(companyId, {
+    plan,
+    ...(plan === 'trial' ? { trialEndsAt: at } : { paidUntil: at }),
+    note: note.trim().slice(0, 500) || null,
+  })
+  revalidatePath('/admin')
 }
 
 export async function setUserPhone(

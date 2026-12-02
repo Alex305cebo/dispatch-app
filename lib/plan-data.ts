@@ -45,8 +45,9 @@ export async function loadPlanData(
   const [trucks, loads, rowsRaw, metaRaw, datSnaps] = await Promise.all([
     pre.trucks ?? listTrucks(companyId),
     pre.loads ?? listLoads(companyId),
-    seesFleetGps(companyId) ? sql`SELECT unit, location, lat, lng FROM fleet_status` : Promise.resolve([]),
-    sql`SELECT truck_id, trailer_number, home_state, home_from, home_to, avoid_states FROM truck_meta`,
+    seesFleetGps(companyId) ? sql`SELECT unit, location, lat, lng FROM fleet_status WHERE company_id = ${companyId}` : Promise.resolve([]),
+    sql`SELECT m.truck_id, m.trailer_number, m.home_state, m.home_from, m.home_to, m.avoid_states
+        FROM truck_meta m JOIN trucks t ON t.id = m.truck_id WHERE t.company_id = ${companyId}`,
     // Только кэш: раздел не ждёт живого ответа DAT.
     Promise.all((['VAN', 'REEFER', 'FLATBED'] as const).map(async (eq) => [eq, await datCached(eq)] as const)),
   ])
