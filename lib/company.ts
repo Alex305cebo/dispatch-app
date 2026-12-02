@@ -45,17 +45,22 @@ export function newWorkspaceId(): CompanyId {
   return 'w' + Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('')
 }
 
-// Настройки (таблица settings) — общий словарь «ключ → значение». Большая часть ключей
-// принадлежит установке (ключи API, кэши рынка и геокодера), но реквизиты компании,
-// заметки о брокерах и складах, факторинг и условия детеншена у каждого кабинета свои.
-// Для кабинета такие ключи получают приставку, у владельца и витрины остаются как были
-// — их данные не переезжают.
-const COMPANY_KEY_PREFIXES = ['co_', 'detention_', 'factoring_settings', 'broker_note:', 'facility_note:']
+// Настройки. Большая часть ключей принадлежит установке (ключи API, кэши рынка и
+// геокодера) и живёт в общей таблице settings. Ключи ниже — у каждой компании свои:
+// реквизиты и часовой пояс (co_*), условия детеншена, факторинг, заметки о брокерах и
+// складах, счётчики расхода ИИ. Они лежат в company_settings (company_id, key); владелец
+// установки ('default') при отсутствии строки читает старую общую settings — его данные
+// никуда не переезжают (lib/settings.ts). До 12/01/26 кабинет держал их в settings под
+// ключом «c:<id>:<key>»; эти строки schema.sql переносит в company_settings.
+const COMPANY_KEY_PREFIXES = ['co_', 'detention_', 'factoring_settings', 'broker_note:', 'facility_note:', 'gemini_usage', 'ai_month']
 
 export function isCompanyKey(key: string): boolean {
   return COMPANY_KEY_PREFIXES.some((p) => key.startsWith(p))
 }
 
-export function companySettingKey(key: string, companyId: CompanyId): string {
-  return isWorkspace(companyId) && isCompanyKey(key) ? `c:${companyId}:${key}` : key
+/** Падает ли чтение ключа компании на общую settings, когда строки в company_settings
+ * нет: только у владельца установки — его реквизиты всегда лежали там. Кабинет и
+ * витрина чужих настроек не видят. */
+export function fallsBackToGlobal(companyId: CompanyId): boolean {
+  return isOwnerCompany(companyId)
 }

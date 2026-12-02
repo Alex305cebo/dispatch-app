@@ -27,9 +27,10 @@ export { buildParts, type ReadInput, type ReadResult } from './ratecon-read-core
 
 export function readRateCon(
   input: ReadInput,
-  opts: { key: string; quality: boolean; locale: Locale },
+  /** companyId — чья квота ИИ: задача идёт после ответа, заголовков сессии там нет. */
+  opts: { key: string; quality: boolean; locale: Locale; companyId?: string },
 ): Promise<ReadResult> {
-  return readRateConCore(input, { ...opts, onUsage: bumpGeminiUsage })
+  return readRateConCore(input, { ...opts, onUsage: (tokens) => bumpGeminiUsage(tokens, opts.companyId) })
 }
 
 // ── Задачи ─────────────────────────────────────────────────────────────────────
@@ -80,7 +81,7 @@ async function finishJob(id: number, r: ReadResult): Promise<void> {
 export async function runJob(
   id: number,
   input: ReadInput,
-  opts: { key: string; quality: boolean; locale: Locale },
+  opts: { key: string; quality: boolean; locale: Locale; companyId?: string },
 ): Promise<void> {
   const beat = setInterval(() => {
     sql`UPDATE ratecon_jobs SET beat_at = NOW(6) WHERE id = ${id}`.catch(() => undefined)

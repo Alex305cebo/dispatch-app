@@ -599,5 +599,79 @@ ALTER TABLE documents ADD COLUMN IF NOT EXISTS paper VARCHAR(16) NULL;
 ALTER TABLE documents ADD COLUMN IF NOT EXISTS expires_on DATE NULL;
 CREATE INDEX IF NOT EXISTS docs_truck_paper ON documents (truck_id, paper);
 
-INSERT INTO settings ("key", value) VALUES ('schema_version', '2026-11-11')
+-- ─── SaaS: кабинеты как арендаторы (12/01/26, docs/isolation-audit.md, docs/saas-tiers-plan.md) ───
+--
+-- 1. Изоляция (P4). Шесть таблиц жили без company_id: brokers (кэш FMCSA — по нему видно,
+--    с кем работает компания), truck_meta / truck_maintenance / truck_todos (принадлежат
+--    траку, но запросы «по всему парку» читали их без JOIN), fleet_status и
+--    truck_position_log (ключ — номер юнита, и трак «101» двух кабинетов — одна строка).
+--    Колонка со значением 'default' = все прежние строки принадлежат владельцу установки;
+--    дальше — заполнение по trucks для кабинетов и по имени юнита для витрины.
+ALTER TABLE truck_meta        ADD COLUMN IF NOT EXISTS company_id VARCHAR(64) NOT NULL DEFAULT 'default';
+ALTER TABLE truck_maintenance ADD COLUMN IF NOT EXISTS company_id VARCHAR(64) NOT NULL DEFAULT 'default';
+ALTER TABLE truck_todos       ADD COLUMN IF NOT EXISTS company_id VARCHAR(64) NOT NULL DEFAULT 'default';
+UPDATE truck_meta m        JOIN trucks t ON t.id = m.truck_id SET m.company_id = t.company_id WHERE m.company_id <> t.company_id;
+UPDATE truck_maintenance m JOIN trucks t ON t.id = m.truck_id SET m.company_id = t.company_id WHERE m.company_id <> t.company_id;
+UPDATE truck_todos m       JOIN trucks t ON t.id = m.truck_id SET m.company_id = t.company_id WHERE m.company_id <> t.company_id;
+CREATE INDEX IF NOT EXISTS truck_meta_company  ON truck_meta (company_id);
+CREATE INDEX IF NOT EXISTS maint_company       ON truck_maintenance (company_id, done_at);
+CREATE INDEX IF NOT EXISTS todos_company       ON truck_todos (company_id, done_at);
+
+-- GPS: ключ становится (company_id, unit). DROP PRIMARY KEY + ADD в одном ALTER — повторяемо:
+-- после первого прохода ключ уже составной, второй проход снимает и ставит его же.
+-- Таблица — по строке на трак, перестроить её стоит ничего.
+ALTER TABLE fleet_status ADD COLUMN IF NOT EXISTS company_id VARCHAR(64) NOT NULL DEFAULT 'default';
+UPDATE fleet_status SET company_id = 'demo' WHERE unit LIKE 'DEMO-%' AND company_id <> 'demo';
+ALTER TABLE fleet_status DROP PRIMARY KEY, ADD PRIMARY KEY (company_id, unit);
+ALTER TABLE truck_position_log ADD COLUMN IF NOT EXISTS company_id VARCHAR(64) NOT NULL DEFAULT 'default';
+UPDATE truck_position_log SET company_id = 'demo' WHERE unit LIKE 'DEMO-%' AND company_id <> 'demo';
+CREATE INDEX IF NOT EXISTS position_log_company_unit_at ON truck_position_log (company_id, unit, at);
+
+-- Кэш брокеров: данные FMCSA публичные, но СПИСОК проверенных MC — это список контрагентов
+-- компании. Строка на (компания, MC); каждый кабинет проверяет брокера сам.
+ALTER TABLE brokers ADD COLUMN IF NOT EXISTS company_id VARCHAR(64) NOT NULL DEFAULT 'default';
+ALTER TABLE brokers DROP PRIMARY KEY, ADD PRIMARY KEY (company_id, mc);
+
+-- 2. Настройки по компаниям (P0). Раньше кабинет держал свои реквизиты в общей settings
+--    под ключом «c:<id>:<key>» (lib/company.ts). Теперь — своя таблица; для владельца
+--    установки чтение падает обратно на settings, поэтому его строки никуда не едут.
+CREATE TABLE IF NOT EXISTS company_settings (
+  company_id VARCHAR(64) NOT NULL,
+  "key"      VARCHAR(255) NOT NULL,
+  value      LONGTEXT NOT NULL,
+  PRIMARY KEY (company_id, "key")
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_nopad_bin;
+INSERT INTO company_settings (company_id, "key", value)
+SELECT SUBSTRING_INDEX(SUBSTRING("key", 3), ':', 1),
+       SUBSTRING("key", LENGTH(SUBSTRING_INDEX("key", ':', 2)) + 2),
+       value
+FROM settings WHERE "key" LIKE 'c:w%'
+ON DUPLICATE KEY UPDATE value = VALUES(value);
+DELETE FROM settings WHERE "key" LIKE 'c:w%';
+
+-- 3. Тариф и подписка (P1, P6). Строка на кабинет; у владельца ('default') и витрины
+--    ('demo') строки нет — их тариф не касается (lib/plans.ts, lib/billing.ts).
+--    plan: trial | starter | pro | cancelled. paid_until — до какого числа оплачено
+--    (Stripe пишет конец периода, владелец продлевает руками в Настройках).
+CREATE TABLE IF NOT EXISTS companies (
+  id                     VARCHAR(64) NOT NULL PRIMARY KEY,
+  plan                   VARCHAR(16) NOT NULL DEFAULT 'trial',
+  trial_ends_at          DATETIME(6),
+  paid_until             DATETIME(6),
+  stripe_customer_id     VARCHAR(64),
+  stripe_subscription_id VARCHAR(64),
+  stripe_price_id        VARCHAR(64),
+  payment_failed_at      DATETIME(6),
+  note                   TEXT,
+  created_at             DATETIME(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6),
+  updated_at             DATETIME(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6),
+  KEY companies_stripe_customer (stripe_customer_id),
+  CONSTRAINT companies_plan_check CHECK (plan IN ('trial', 'starter', 'pro', 'cancelled'))
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_nopad_bin;
+-- Кабинеты, заведённые до тарифов, получают пробный период с этого дня.
+INSERT IGNORE INTO companies (id, plan, trial_ends_at)
+SELECT DISTINCT company_id, 'trial', NOW(6) + INTERVAL 14 DAY
+FROM users WHERE is_demo = FALSE AND company_id NOT IN ('default', 'demo');
+
+INSERT INTO settings ("key", value) VALUES ('schema_version', '2026-12-01')
 ON DUPLICATE KEY UPDATE value = VALUES(value);

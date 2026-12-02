@@ -39,10 +39,26 @@ export async function geminiKeySource(): Promise<'settings' | 'env' | null> {
  * every call site already handles by degrading instead of throwing. */
 export async function geminiKey(): Promise<string> {
   // Ключ Gemini — владельца установки, и дневная квота у него одна. Свой кабинет
-  // диспетчера (lib/company.ts) его не тратит: для кабинета ключа как будто нет, и
-  // каждое место, читающее документы, уже умеет работать без него.
+  // диспетчера (lib/company.ts) тратит его только по тарифу (lib/plans.ts: Pro и
+  // пробный период, с месячным лимитом обращений — lib/billing.ts aiAllowance). Вне
+  // тарифа для кабинета ключа как будто нет, и каждое место, читающее документы, уже
+  // умеет работать без него. company — явно вне запроса (фоновая задача).
   const { getCurrentUser } = await import('./session.ts')
-  if ((await getCurrentUser().catch(() => null))?.isWorkspace) return ''
+  const user = await getCurrentUser().catch(() => null)
+  if (user?.isWorkspace) {
+    const { aiAllowance } = await import('./billing.ts')
+    if (!(await aiAllowance(user.companyId)).ok) return ''
+  }
+  return keyFrom('gemini_api_key', process.env.GEMINI_API_KEY)
+}
+
+/** Ключ для фоновой задачи, где сессии уже нет: тот же тариф, компания — параметром. */
+export async function geminiKeyFor(companyId: string): Promise<string> {
+  const { isWorkspace } = await import('./company.ts')
+  if (isWorkspace(companyId)) {
+    const { aiAllowance } = await import('./billing.ts')
+    if (!(await aiAllowance(companyId)).ok) return ''
+  }
   return keyFrom('gemini_api_key', process.env.GEMINI_API_KEY)
 }
 

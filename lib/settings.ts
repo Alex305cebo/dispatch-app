@@ -1,22 +1,24 @@
 // Tiny key-value settings store. Kept dependency-free (no GramJS) so any module
 // can read company info / keys without pulling Telegram's Node-only stack.
+//
+// Две таблицы (12/01/26, docs/saas-tiers-plan.md P0):
+// • settings — ключи установки: ключи API, кэши рынка и геокодера, сессии Telegram,
+//   флаги админки. Один словарь на всех.
+// • company_settings (company_id, key) — ключи компании (lib/company.ts isCompanyKey):
+//   реквизиты и часовой пояс, детеншен, факторинг, заметки о брокерах и складах,
+//   счётчики ИИ. У владельца установки ('default') такие строки исторически лежат в
+//   settings, поэтому его чтение при отсутствии строки падает туда же — ничего не
+//   переезжает и не теряется. Кабинет и витрина видят только своё.
 
 import { sql } from './db.ts'
-import { companySettingKey, isCompanyKey, OWNER_COMPANY, type CompanyId } from './company.ts'
-
-/** Ключ в базе с учётом кабинета (lib/company.ts): реквизиты, заметки, факторинг у
- * каждого кабинета свои. Компанию берём из сессии запроса — так ни одному из десятков
- * мест, читающих co_name или заметку о брокере, не нужно помнить про кабинеты. Вне
- * запроса (фоновые задачи) сессии нет — это компания владельца, как и раньше.
- * company — явно, где сессии нет, а компания известна (страница водителя). */
-async function dbKey(key: string, company?: CompanyId): Promise<string> {
-  if (!isCompanyKey(key)) return key
-  return companySettingKey(key, company ?? (await dbCompany()))
-}
+import { fallsBackToGlobal, isCompanyKey, OWNER_COMPANY, type CompanyId } from './company.ts'
+import { withFreshSchema } from './install.ts'
 
 /** Тот же заголовок, из которого lib/session.ts берёт компанию; его ставит только
  * middleware (присланный браузером он стирает). Не через session.ts: этот файл
- * импортирует middleware, а session.ts помечен 'server-only'. */
+ * импортирует middleware, а session.ts помечен 'server-only'. Вне запроса (фоновые
+ * задачи) сессии нет — это компания владельца, как и раньше. company — явно, где сессии
+ * нет, а компания известна (страница водителя, вебхук Stripe). */
 async function dbCompany(): Promise<CompanyId> {
   try {
     const { headers } = await import('next/headers')
@@ -26,36 +28,68 @@ async function dbCompany(): Promise<CompanyId> {
   }
 }
 
-export async function getSetting(key: string, company?: CompanyId): Promise<string | null> {
-  const rows = await sql`SELECT value FROM settings WHERE "key" = ${await dbKey(key, company)}`
-  return (rows[0] as { value: string } | undefined)?.value ?? null
+type KV = { key: string; value: string }
+
+async function readGlobal(keys: string[]): Promise<Map<string, string>> {
+  if (!keys.length) return new Map()
+  const rows = (await sql`SELECT "key", value FROM settings WHERE "key" IN (${keys})`) as KV[]
+  return new Map(rows.map((r) => [r.key, r.value]))
 }
 
-/** Several keys in ONE round trip. Neon's HTTP driver spends a full HTTPS request per
- * sql`` call, so seven "parallel" getSetting()s are seven requests — measured at
- * ~58 ms each warm, and getCompany() ran exactly that on every single page render.
+async function readCompany(company: CompanyId, keys: string[]): Promise<Map<string, string>> {
+  if (!keys.length) return new Map()
+  // withFreshSchema: таблица приезжает со схемой 2026-12-01, а вошедший человек экран
+  // входа (где схему дотягивают) не открывает.
+  const rows = (await withFreshSchema(
+    () => sql`SELECT "key", value FROM company_settings WHERE company_id = ${company} AND "key" IN (${keys})`,
+  )) as KV[]
+  return new Map(rows.map((r) => [r.key, r.value]))
+}
+
+export async function getSetting(key: string, company?: CompanyId): Promise<string | null> {
+  return (await getSettings([key], company)).get(key) ?? null
+}
+
+/** Several keys in ONE round trip per table. Neon's HTTP driver spent a full HTTPS
+ * request per sql`` call, so seven "parallel" getSetting()s were seven requests —
+ * measured at ~58 ms each warm, and getCompany() ran exactly that on every page render.
  * Missing keys are simply absent from the map. */
 export async function getSettings(keys: string[], company?: CompanyId): Promise<Map<string, string>> {
   if (!keys.length) return new Map()
-  // Ответ — под теми ключами, что спросили, а не под ключами базы.
-  if (company === undefined && keys.some(isCompanyKey)) company = await dbCompany()
-  const back = new Map<string, string>()
-  for (const k of keys) back.set(await dbKey(k, company), k)
-  const rows = (await sql`SELECT "key", value FROM settings WHERE "key" IN (${[...back.keys()]})`) as {
-    key: string
-    value: string
-  }[]
-  return new Map(rows.map((r) => [back.get(r.key) ?? r.key, r.value]))
+  const out = new Map<string, string>()
+  const companyKeys = keys.filter(isCompanyKey)
+  const globalKeys = keys.filter((k) => !isCompanyKey(k))
+  if (companyKeys.length) {
+    const co = company ?? (await dbCompany())
+    for (const [k, v] of await readCompany(co, companyKeys)) out.set(k, v)
+    // Владелец: чего нет в company_settings, то лежит по-старому в settings.
+    if (fallsBackToGlobal(co)) for (const k of companyKeys) if (!out.has(k)) globalKeys.push(k)
+  }
+  for (const [k, v] of await readGlobal(globalKeys)) out.set(k, v)
+  return out
 }
 
-export async function setSetting(key: string, value: string): Promise<void> {
-  const k = await dbKey(key)
-  await sql`INSERT INTO settings ("key", value) VALUES (${k}, ${value})
+export async function setSetting(key: string, value: string, company?: CompanyId): Promise<void> {
+  if (isCompanyKey(key)) {
+    const co = company ?? (await dbCompany())
+    await withFreshSchema(
+      () => sql`INSERT INTO company_settings (company_id, "key", value) VALUES (${co}, ${key}, ${value})
+                ON DUPLICATE KEY UPDATE value = ${value}`,
+    )
+    return
+  }
+  await sql`INSERT INTO settings ("key", value) VALUES (${key}, ${value})
             ON DUPLICATE KEY UPDATE value = ${value}`
 }
 
-export async function deleteSetting(key: string): Promise<void> {
-  await sql`DELETE FROM settings WHERE "key" = ${await dbKey(key)}`
+export async function deleteSetting(key: string, company?: CompanyId): Promise<void> {
+  if (isCompanyKey(key)) {
+    const co = company ?? (await dbCompany())
+    await withFreshSchema(() => sql`DELETE FROM company_settings WHERE company_id = ${co} AND "key" = ${key}`)
+    // У владельца старая строка в settings иначе воскресла бы через фолбэк.
+    if (!fallsBackToGlobal(co)) return
+  }
+  await sql`DELETE FROM settings WHERE "key" = ${key}`
 }
 
 /** Личный номер диспетчера — один ключ на пользователя.
@@ -81,4 +115,12 @@ export async function detentionTerms(): Promise<{
     rate: Number.isFinite(rate) && rate > 0 ? rate : 35,
     free: Number.isFinite(free) && free >= 0 ? free : 2,
   }
+}
+
+/** Часовой пояс компании — ключ co_tz, IANA-имя из списка lib/tz-options.ts. По
+ * умолчанию восточное время: в нём написан весь существующий код (todayEt и др.). */
+export async function companyTimeZone(company?: CompanyId): Promise<string> {
+  const { DEFAULT_TIME_ZONE, isTimeZone } = await import('./tz-options.ts')
+  const v = (await getSetting('co_tz', company))?.trim() ?? ''
+  return isTimeZone(v) ? v : DEFAULT_TIME_ZONE
 }
