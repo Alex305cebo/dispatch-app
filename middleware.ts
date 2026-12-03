@@ -53,6 +53,12 @@ export async function middleware(req: NextRequest) {
     return NextResponse.next({ request: { headers } })
   }
 
+  // Заявки с сайта перевозчика (app/api/leads): сайт шлёт их без сессии, обработчик сам
+  // ограничивает размер и частоту. Серверные экшены здесь, как и везде на публичном, запрещены.
+  if (req.nextUrl.pathname === '/api/leads' && !isAction) {
+    return NextResponse.next({ request: { headers } })
+  }
+
   // Страница водителя и её обработчик — по токену в адресе, без сессии
   // (app/d/[token], app/api/driver/[token]). Серверные экшены там так же запрещены.
   if ((req.nextUrl.pathname.startsWith('/d/') || req.nextUrl.pathname.startsWith('/api/driver/')) && !isAction) {

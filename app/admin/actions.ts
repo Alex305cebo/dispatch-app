@@ -516,3 +516,45 @@ export async function offBrokerMapLink(): Promise<{ error: string } | void> {
   await revokeBrokerMapToken()
   revalidatePath('/admin')
 }
+
+/* ---------- Заявки с сайта → рабочий чат Telegram (12/03/26, lib/leads.ts) ---------- */
+
+export async function getLeadsTgStatus(): Promise<{ tokenSet: boolean; chatId: string; on: boolean }> {
+  await assertAdmin()
+  const { LEADS_TG_TOKEN, LEADS_TG_CHAT, leadsTelegramConfig } = await import('@/lib/leads')
+  const s = await getSettings([LEADS_TG_TOKEN, LEADS_TG_CHAT])
+  return { tokenSet: !!s.get(LEADS_TG_TOKEN), chatId: s.get(LEADS_TG_CHAT) ?? '', on: !!(await leadsTelegramConfig()) }
+}
+
+/** Пустой токен — оставить сохранённый. Пустой чат — выключить уведомления. Личный
+ * чат (положительный id) не сохраняется: заявки не должны уйти на личный номер. */
+export async function saveLeadsTg(input: { token: string; chatId: string }): Promise<{ error: string } | void> {
+  await assertAdmin()
+  const locale = await getLocale()
+  const { LEADS_TG_TOKEN, LEADS_TG_CHAT } = await import('@/lib/leads')
+  const { isBotToken, isWorkChatId } = await import('@/lib/leads-core')
+  const token = input.token.trim()
+  const chatId = input.chatId.trim()
+  if (token && !isBotToken(token)) return { error: t(locale, 'leads.tg.badToken') }
+  if (chatId && !isWorkChatId(chatId)) return { error: t(locale, 'leads.tg.badChat') }
+  if (token) await setSetting(LEADS_TG_TOKEN, token)
+  if (chatId) await setSetting(LEADS_TG_CHAT, chatId)
+  else await deleteSetting(LEADS_TG_CHAT)
+  revalidatePath('/admin')
+}
+
+export async function offLeadsTg(): Promise<{ error: string } | void> {
+  await assertAdmin()
+  const { LEADS_TG_TOKEN, LEADS_TG_CHAT } = await import('@/lib/leads')
+  await deleteSetting(LEADS_TG_CHAT)
+  await deleteSetting(LEADS_TG_TOKEN)
+  revalidatePath('/admin')
+}
+
+export async function testLeadsTg(): Promise<{ error: string } | void> {
+  await assertAdmin()
+  const locale = await getLocale()
+  const { sendToLeadsChat } = await import('@/lib/leads')
+  const res = await sendToLeadsChat(t(locale, 'leads.tg.testText'))
+  if ('error' in res) return { error: res.error === 'not configured' ? t(locale, 'leads.tg.statusOff') : res.error }
+}

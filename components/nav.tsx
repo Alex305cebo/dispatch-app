@@ -97,6 +97,8 @@ type Item = {
   group: Group
   soon?: boolean
   money?: boolean
+  /** Только администратору компании владельца (заявки с сайта). */
+  admin?: boolean
   also?: string[]
 }
 
@@ -131,6 +133,8 @@ const ITEMS: Item[] = [
   // БАЗА — справочники: брокеры и склады, гараж (пробег, масло, ремонты, чеки).
   { href: '/brokers', labelKey: 'nav.brokers', icon: 'shield', group: 'base', also: ['/facilities'] },
   { href: '/garage', labelKey: 'nav.garage', icon: 'wrench', group: 'base' },
+  // «Заявки» (12/03/26): анкеты водителей и запросы ставок с сайта — только админу.
+  { href: '/leads', labelKey: 'nav.leads', icon: 'who', group: 'base', admin: true },
   // НАСТРОЙКИ — одна шестерёнка внизу: профиль у всех, остальное у администратора.
   { href: '/admin', labelKey: 'nav.settings', icon: 'gear', group: 'base', also: ['/logins'] },
 ]
@@ -168,6 +172,7 @@ export function Nav({
   const router = useRouter()
   const locale = useLocale()
   const brand = brandName(companyName)
+  const isAdmin = !!user && user.role === 'admin' && !user.isWorkspace && !user.isDemo
 
   // Phone only (see the md: reset in globals.css's .nav-icon-btn): the icon row
   // starts open, same as before, then tucks itself behind the avatar after a few
@@ -201,7 +206,7 @@ export function Nav({
   const [searchOpen, setSearchOpen] = useState(false)
   const searchPages = useMemo<QuickItem[]>(
     () => [
-      ...ITEMS.filter((it) => !it.soon && (!it.money || showMoney)).map((it) => ({
+      ...ITEMS.filter((it) => !it.soon && (!it.money || showMoney) && (!it.admin || isAdmin)).map((it) => ({
         kind: 'page' as const,
         href: it.href,
         title: t(locale, it.labelKey),
@@ -216,7 +221,7 @@ export function Nav({
           ]
         : []),
     ],
-    [locale, showMoney],
+    [locale, showMoney, isAdmin],
   )
 
   function bumpDockTimer() {
@@ -239,7 +244,7 @@ export function Nav({
   // Telegram — всегда в меню: без доступа или без подключения его страница сама
   // пишет, что сделать. Спрятанный пункт не находили вовсе. «Документы» тоже всегда:
   // право «Финансы» закрывает внутри раздела только деньги, а не бумаги.
-  const items = ITEMS.filter((it) => !it.money || showMoney)
+  const items = ITEMS.filter((it) => (!it.money || showMoney) && (!it.admin || isAdmin))
   const primary = new Set(PHONE_TABS.map((h) => (items.some((it) => it.href === h) ? h : PHONE_TAB_FALLBACK)))
   const rest = items.filter((it) => !primary.has(it.href) && !it.soon)
   const restActive = rest.some((it) => isOn(it, pathname))

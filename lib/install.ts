@@ -170,7 +170,9 @@ export async function withFreshSchema<T>(q: () => Promise<T>): Promise<T> {
   try {
     return await q()
   } catch (e) {
-    if ((e as { code?: string }).code !== 'ER_BAD_FIELD_ERROR') throw e
+    // ER_NO_SUCH_TABLE — новая таблица (leads, 12/03/26) на базе, где схему ещё не дотянули.
+    const code = (e as { code?: string }).code
+    if (code !== 'ER_BAD_FIELD_ERROR' && code !== 'ER_NO_SUCH_TABLE') throw e
     await ensureSchema()
     return q()
   }

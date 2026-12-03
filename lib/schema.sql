@@ -599,5 +599,33 @@ ALTER TABLE documents ADD COLUMN IF NOT EXISTS paper VARCHAR(16) NULL;
 ALTER TABLE documents ADD COLUMN IF NOT EXISTS expires_on DATE NULL;
 CREATE INDEX IF NOT EXISTS docs_truck_paper ON documents (truck_id, paper);
 
-INSERT INTO settings ("key", value) VALUES ('schema_version', '2026-11-11')
+-- Заявки с сайта перевозчика (12/03/26, app/api/leads, lib/leads-core.ts): анкеты
+-- водителей, запросы ставок и события «ушёл в почту». Пишутся без сессии, в кабинет
+-- владельца установки. Поля формы и utm — JSON-текстом как пришли: набор полей задаёт
+-- сайт, и новое поле там не должно требовать миграции здесь. ip — только от злоупотреблений.
+CREATE TABLE IF NOT EXISTS leads (
+  id           INT NOT NULL AUTO_INCREMENT PRIMARY KEY,
+  company_id   VARCHAR(64) NOT NULL DEFAULT 'default',
+  type         VARCHAR(12) NOT NULL,
+  status       VARCHAR(12) NOT NULL DEFAULT 'new',
+  name         VARCHAR(200) NOT NULL DEFAULT '',
+  phone        VARCHAR(40) NOT NULL DEFAULT '',
+  email        VARCHAR(200) NOT NULL DEFAULT '',
+  lang         VARCHAR(8) NOT NULL DEFAULT '',
+  page         VARCHAR(500) NOT NULL DEFAULT '',
+  referrer     VARCHAR(500) NOT NULL DEFAULT '',
+  utm_json     TEXT,
+  form_json    MEDIUMTEXT,
+  summary      TEXT,
+  client_ts    VARCHAR(40) NOT NULL DEFAULT '',
+  ip           VARCHAR(64) NOT NULL DEFAULT '',
+  created_at   DATETIME(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6),
+  updated_at   DATETIME(6),
+  KEY leads_company_created (company_id, created_at),
+  KEY leads_company_type_status (company_id, type, status),
+  CONSTRAINT leads_type_check CHECK (type IN ('driver', 'shipper', 'event')),
+  CONSTRAINT leads_status_check CHECK (status IN ('new', 'contacted', 'hired', 'rejected', 'spam'))
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_nopad_bin;
+
+INSERT INTO settings ("key", value) VALUES ('schema_version', '2026-12-03')
 ON DUPLICATE KEY UPDATE value = VALUES(value);

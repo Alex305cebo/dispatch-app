@@ -12,7 +12,7 @@ import { Button } from '@/components/button'
 import { getLocale } from '@/lib/i18n-server'
 import { t } from '@/lib/i18n'
 import { alertPrefsKey, parseAlertPrefs } from '@/lib/alert-prefs'
-import { getBrokerMapLink, getDemoConfig, getKeyStatus, getOpenAccess, getReportStatus, listFleetForAssign, listRecentErrors, listUsers, listWorkspaces } from './actions'
+import { getBrokerMapLink, getDemoConfig, getKeyStatus, getLeadsTgStatus, getOpenAccess, getReportStatus, listFleetForAssign, listRecentErrors, listUsers, listWorkspaces } from './actions'
 import { UserList } from './user-list'
 import { WorkspaceList } from './workspace-list'
 import { OpenAccessToggle } from './open-access-toggle'
@@ -20,6 +20,7 @@ import { KeysForm } from './keys-form'
 import { ReportForm } from './report-form'
 import { DemoToggle } from './demo-toggle'
 import { BrokerMapLink } from './broker-map-link'
+import { LeadsTgForm } from './leads-tg-form'
 
 export const dynamic = 'force-dynamic'
 
@@ -66,7 +67,7 @@ export default async function AdminPage() {
     )
   }
 
-  const [users, company, openAccess, keys, demo, fleet, errors, workspaces, report, brokerMap] = await Promise.all([
+  const [users, company, openAccess, keys, demo, fleet, errors, workspaces, report, brokerMap, leadsTg] = await Promise.all([
     listUsers(),
     getCompany(),
     getOpenAccess(),
@@ -77,6 +78,7 @@ export default async function AdminPage() {
     listWorkspaces().catch(() => []),
     getReportStatus(),
     getBrokerMapLink(),
+    getLeadsTgStatus().catch(() => ({ tokenSet: false, chatId: '', on: false })),
   ])
 
   return (
@@ -125,6 +127,14 @@ export default async function AdminPage() {
           <Info text={t(locale, 'admin.brokerMap.info')} />
         </h2>
         <BrokerMapLink token={brokerMap} />
+      </section>
+      {/* Заявки с сайта → рабочий чат: только бот и только группа/канал (lib/leads.ts). */}
+      <section id="leads-telegram" className="scroll-mt-4 panel mt-4 p-5">
+        <h2 className="mb-3 flex items-center gap-1.5 text-base leading-6 font-semibold text-t1">
+          {t(locale, 'leads.tg.heading')}
+          <Info text={t(locale, 'leads.tg.info')} />
+        </h2>
+        <LeadsTgForm status={leadsTg} />
       </section>
       <section className="panel mt-4 p-5">
         <h2 className="mb-3 flex items-center gap-1.5 text-base leading-6 font-semibold text-t1">
