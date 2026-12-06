@@ -13,7 +13,7 @@ import { QuickSearch, QuickSearchButton } from '@/components/quick-search'
 import type { QuickItem } from '@/lib/quick-search'
 import type { CurrentUser } from '@/lib/session'
 import { useLocale } from '@/components/locale-provider'
-import { t, type MsgKey } from '@/lib/i18n'
+import { LOCALES, t, type MsgKey } from '@/lib/i18n'
 
 // Hand-rolled 20px stroke icons — an icon library for seven glyphs is a dependency
 // to render seven paths.
@@ -109,6 +109,17 @@ type Item = {
 const PHONE_TABS: string[] = ['/', '/loads', '/trucks', '/money']
 const PHONE_TAB_FALLBACK = '/market'
 
+/** Как раздел зовут вслух — для поиска Ctrl+K, вдобавок к названию на шести языках. */
+const PAGE_ALIASES: Record<string, string> = {
+  '/': 'сегодня главная дашборд обзор home dashboard today',
+  '/tolls': 'тор торы толл платные дороги toll tolls peaje',
+  '/market': 'ставки рейты dat rates куда отправить',
+  '/amazon': 'relay релей',
+  '/brokers': 'склады facilities mc dot',
+  '/admin': 'настройки ключи пользователи settings',
+  '/garage': 'ремонт масло пробег repair',
+}
+
 const isOn = (it: Item, pathname: string) =>
   it.href === '/' ? pathname === '/' : [it.href, ...(it.also ?? [])].some((h) => pathname.startsWith(h))
 
@@ -116,12 +127,18 @@ const ITEMS: Item[] = [
   // «Сегодня» (до 10/09/26 — «Обзор»): главная показывает то, что ждёт действия.
   { href: '/', labelKey: 'nav.overview', icon: 'dash', group: 'work' },
   // РАБОТА — то, с чем диспетчер работает каждый день.
-  // Рейсы Amazon Relay — вкладка «Грузов» (11/07/26), не свой пункт: это те же грузы.
-  { href: '/loads', labelKey: 'nav.loads', icon: 'loads', group: 'work', also: ['/amazon', '/load'] },
+  // Рейсы Amazon Relay — свой пункт сразу под «Грузами» (12/06/26). С 11/07/26 был
+  // только переключателем внутри «Грузов», и владелец его не находил: спрятанное за
+  // нажатием для него — удалённое. Переключатель в «Грузах» остался.
+  { href: '/loads', labelKey: 'nav.loads', icon: 'loads', group: 'work', also: ['/load'] },
+  { href: '/amazon', labelKey: 'nav.amazon', icon: 'amazon', group: 'work' },
   { href: '/trucks', labelKey: 'nav.trucks', icon: 'settings', group: 'work' },
-  // «Рынок» (11/07/26) — куда отправить трак, ставки и толлы. Справочник брокеров и
+  // «Рынок» (11/07/26) — куда отправить трак по ставкам. Справочник брокеров и
   // складов ушёл в «Брокеры» (группа «База»).
-  { href: '/market', labelKey: 'nav.market', icon: 'market', group: 'work', also: ['/tolls'] },
+  { href: '/market', labelKey: 'nav.market', icon: 'market', group: 'work' },
+  // «Толлы» — свой пункт (12/06/26): вкладкой «Рынка» владелец раздел не нашёл.
+  // Вкладки «Ставки · Толлы» наверху обеих страниц остались.
+  { href: '/tolls', labelKey: 'nav.tolls', icon: 'toll', group: 'work' },
   // Telegram — единственный канал связи, значит ежедневная работа, а не инструмент.
   // Всегда в меню: без доступа его страница сама пишет, что сделать.
   { href: '/telegram', labelKey: 'nav.telegram', icon: 'chat', group: 'work' },
@@ -195,9 +212,9 @@ export function Nav({
     localStorage.setItem('nav-folded', railFolded ? '1' : '0')
   }, [railFolded])
 
-  // «Ещё» на телефоне: редкие разделы (Брокеры, Толлы, Telegram) за одной
-  // кнопкой. Нижнее меню — фиксированные пять пунктов, а не лента, которую надо
-  // было прокручивать и в которой разделы терялись.
+  // «Ещё» на телефоне: все разделы, которых нет внизу, одним листом — теми же тремя
+  // частями и в том же порядке, что в сайдбаре. Нижнее меню — фиксированные пять
+  // пунктов, а не лента, которую надо было прокручивать и в которой разделы терялись.
   const [moreOpen, setMoreOpen] = useState(false)
   useEffect(() => setMoreOpen(false), [pathname])
 
@@ -210,10 +227,11 @@ export function Nav({
         kind: 'page' as const,
         href: it.href,
         title: t(locale, it.labelKey),
+        // Раздел находится и по названию на любом из шести языков, и по словам,
+        // которыми его зовут вслух («тор», «платные»): иначе «торы» не находили ничего.
+        extra: [...LOCALES.map((l) => t(l.code, it.labelKey)), PAGE_ALIASES[it.href] ?? ''].join(' '),
       })),
       { kind: 'page' as const, href: '/loads/new', title: t(locale, 'search.newLoad') },
-      { kind: 'page' as const, href: '/amazon', title: t(locale, 'nav.amazon') },
-      { kind: 'page' as const, href: '/tolls', title: t(locale, 'nav.tolls') },
       ...(showMoney
         ? [
             { kind: 'page' as const, href: '/money?tab=unpaid', title: t(locale, 'finances.tab.unpaid') },
@@ -380,7 +398,11 @@ export function Nav({
                 {t(locale, 'search.open')}
               </button>
             )}
-            {rest.map((it) => (
+            {rest.map((it, i) => [
+              // Тонкая черта между частями — как в сайдбаре.
+              i > 0 && rest[i - 1]?.group !== it.group ? (
+                <div key={`sep-${it.group}`} aria-hidden className="col-span-2 my-0.5 h-px bg-white/10" />
+              ) : null,
               <Link
                 key={it.href}
                 href={it.href}
@@ -391,8 +413,8 @@ export function Nav({
               >
                 <Icon d={icons[it.icon]} />
                 {t(locale, it.labelKey)}
-              </Link>
-            ))}
+              </Link>,
+            ])}
           </div>
         </>
       )}

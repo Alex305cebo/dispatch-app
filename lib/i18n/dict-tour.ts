@@ -17,7 +17,7 @@ export const tourDict = {
   'tour.card.continue': { ru: 'Продолжить', en: 'Continue', es: 'Continuar', uk: 'Продовжити', ro: 'Continuă', kk: 'Жалғастыру' },
   'tour.card.hide': { ru: 'Скрыть — обучение останется под «?» у колокольчика', en: 'Hide — the tour stays under “?” by the bell', es: 'Ocultar — el recorrido queda en «?» junto a la campana', uk: 'Сховати — навчання лишиться під «?» біля дзвіночка', ro: 'Ascunde — turul rămâne la „?” de lângă clopoțel', kk: 'Жасыру — оқу қоңырау жанындағы «?» астында қалады' },
 
-  'tour.welcome.title': { ru: 'Сегодня: что ждёт действия', en: 'Today: what is waiting on you', es: 'Hoy: lo que te espera', uk: 'Сьогодні: що чекає дії', ro: 'Azi: ce te așteaptă', kk: 'Бүгін: не әрекет күтуде' },
+  'tour.welcome.title': { ru: 'Главная: что ждёт действия', en: 'Home: what is waiting on you', es: 'Inicio: lo que te espera', uk: 'Головна: що чекає дії', ro: 'Acasă: ce te așteaptă', kk: 'Басты: не әрекет күтуде' },
   'tour.welcome.text': {
     ru: 'Главный экран. Сверху — четыре цифры недели: гросс, ставка за милю, сколько грузов в работе и сколько денег ждём. Ниже — «Ждёт тебя»: кому искать груз, кто опаздывает, важное от брокеров, каких бумаг не хватает, сроки документов и счета. Дальше проведём по всем разделам — это займёт пару минут.',
     en: 'The home screen. At the top, four numbers for the week: gross, rate per mile, loads in progress and money still owed. Below, “Waiting on you”: who needs a load, who is running late, important broker notes, missing paperwork, document deadlines and invoices. We will walk through every section next — a couple of minutes.',
