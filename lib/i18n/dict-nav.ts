@@ -4,8 +4,8 @@
 // same chrome, so they live here rather than in a domain shard).
 
 export const navDict = {
-  // «Сегодня» (до 10/09/26 — «Обзор»): главная показывает то, что ждёт действия сегодня.
-  'nav.overview': { ru: 'Сегодня', en: 'Today', es: 'Hoy', uk: 'Сьогодні', ro: 'Azi', kk: 'Бүгін' },
+  // «Главная» (12/06/26; до этого «Сегодня», до 10/09/26 — «Обзор»): главная показывает то, что ждёт действия сегодня.
+  'nav.overview': { ru: 'Главная', en: 'Home', es: 'Inicio', uk: 'Головна', ro: 'Acasă', kk: 'Басты' },
   'nav.loads': { ru: 'Грузы', en: 'Loads', es: 'Cargas', uk: 'Вантажі', ro: 'Curse', kk: 'Жүктер' },
   'nav.trucks': { ru: 'Траки', en: 'Trucks', es: 'Camiones', uk: 'Траки', ro: 'Camioane', kk: 'Тракттар' },
   'nav.tracking': { ru: 'Трекинг', en: 'Track', es: 'Rastreo', uk: 'Трекінг', ro: 'Urmărire', kk: 'Бақылау' },
