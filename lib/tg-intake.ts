@@ -18,6 +18,7 @@ import { activeLoadForTruck } from './loads.ts'
 import { classifyDocument, type DocClass } from './ai-doc.ts'
 import { captionKind } from './caption-kind.ts'
 import { autoInvoiceIfReady } from './invoice.ts'
+import { REVIEWED_KINDS, queueDocReview } from './doc-review.ts'
 
 const digits = (s: string | null | undefined) => (s ?? '').replace(/\D/g, '')
 
@@ -132,6 +133,7 @@ export async function intakeDriverMedia(): Promise<{ attached: number; skipped: 
                       ${`${kind.toUpperCase()} #${truck.number} tg.${ext}`}, ${m.mime}, ${m.bytes.length},
                       UNHEX(${hex}), ${REAL})`
             if (ins.insertId) await retitleDocuments({ ids: [ins.insertId] })
+            if (target && ins.insertId && REVIEWED_KINDS.includes(kind)) await queueDocReview(REAL, target.id, [Number(ins.insertId)], 'ru')
             attached++
             // A dispatcher only ever has POD/BOL/rate con, never an "invoice" of their
             // own — the invoice is generated FROM the POD, so once it lands there's no

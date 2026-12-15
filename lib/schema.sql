@@ -627,5 +627,24 @@ CREATE TABLE IF NOT EXISTS leads (
   CONSTRAINT leads_status_check CHECK (status IN ('new', 'contacted', 'hired', 'rejected', 'spam'))
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_nopad_bin;
 
-INSERT INTO settings ("key", value) VALUES ('schema_version', '2026-12-03')
+-- Проверка каждого загруженного файла против груза (12/15/26, lib/doc-review.ts):
+-- ИИ читает файл, вопросы диспетчеру с ответами на выбор лежат JSON-ом (questions),
+-- там же отмечается выбранный ответ. Одна строка на документ: повторная проверка
+-- заменяет прежнюю.
+CREATE TABLE IF NOT EXISTS doc_reviews (
+  id           INT NOT NULL AUTO_INCREMENT PRIMARY KEY,
+  company_id   VARCHAR(64) NOT NULL DEFAULT 'default',
+  load_id      INT NOT NULL,
+  doc_id       INT NOT NULL,
+  status       VARCHAR(12) NOT NULL DEFAULT 'working',
+  facts        MEDIUMTEXT,
+  questions    MEDIUMTEXT,
+  error        TEXT,
+  created_at   DATETIME(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6),
+  finished_at  DATETIME(6),
+  UNIQUE KEY doc_reviews_doc (doc_id),
+  KEY doc_reviews_load (company_id, load_id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_nopad_bin;
+
+INSERT INTO settings ("key", value) VALUES ('schema_version', '2026-12-15')
 ON DUPLICATE KEY UPDATE value = VALUES(value);
