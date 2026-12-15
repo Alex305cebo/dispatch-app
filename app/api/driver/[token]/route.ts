@@ -140,7 +140,8 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ token: str
     }
     if (saved)
       await addLoadEvent(truck.companyId, load?.id ?? null, truck.id, 'photo', `${kind.toUpperCase()} × ${saved}`)
-    if (load && kind === 'pod') await autoInvoiceIfReady(truck.companyId, load.id)
+    if (load && (kind === 'pod' || kind === 'bol'))
+      await autoInvoiceIfReady(truck.companyId, load.id, { refreshOnly: kind !== 'pod' })
     revalidate(truck.id, load?.id ?? null)
     return NextResponse.json({ ok: true, saved })
   }

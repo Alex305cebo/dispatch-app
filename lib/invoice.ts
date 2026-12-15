@@ -6,6 +6,7 @@ import { retitleDocuments } from './doc-title.ts'
 import { cache } from 'react'
 import { revalidatePath } from 'next/cache'
 import { PDFDocument, StandardFonts, rgb } from 'pdf-lib'
+import { appendFile, packetOrder, sniff } from './pdf-pages.ts'
 import { sql } from './db.ts'
 import { getSettings } from './settings.ts'
 import { companyScope } from './session.ts'
@@ -83,7 +84,8 @@ async function invoicePdf(
   y -= 20
   page.drawText(`# ${invoiceNumber}`, { x: 440, y, size: 11, font, color: grey })
   y -= 14
-  page.drawText(new Date().toISOString().slice(0, 10), { x: 440, y, size: 11, font, color: grey })
+  // Пересборка (пришёл второй POD) — дата счёта прежняя, не сегодняшняя.
+  page.drawText((load.invoicedAt ? new Date(load.invoicedAt) : new Date()).toISOString().slice(0, 10), { x: 440, y, size: 11, font, color: grey })
 
   y = 650
   page.drawLine({ start: { x: 50, y: y + 10 }, end: { x: 562, y: y + 10 }, thickness: 1, color: rgb(0.85, 0.86, 0.88) })
@@ -129,22 +131,14 @@ async function invoicePdf(
   return pdf.save()
 }
 
-/** Append a stored document (PDF pages or an image) into the packet. */
-async function appendDoc(packet: PDFDocument, mime: string, bytes: Uint8Array) {
-  if (mime === 'application/pdf') {
-    const src = await PDFDocument.load(bytes, { ignoreEncryption: true })
-    const pages = await packet.copyPages(src, src.getPageIndices())
-    pages.forEach((p) => packet.addPage(p))
-  } else if (mime.startsWith('image/')) {
-    const img = mime.includes('png') ? await packet.embedPng(bytes) : await packet.embedJpg(bytes)
-    const page = packet.addPage([612, 792])
-    const scale = Math.min(512 / img.width, 692 / img.height)
-    page.drawImage(img, {
-      x: (612 - img.width * scale) / 2,
-      y: (792 - img.height * scale) / 2,
-      width: img.width * scale,
-      height: img.height * scale,
-    })
+/** Фото с телефона: повернуть по EXIF (иначе POD в пакете лежит боком) и HEIC/WebP
+ * перевести в JPG — pdf-lib знает только PNG и JPG. Без sharp — файл как есть. */
+async function photoToJpg(bytes: Uint8Array): Promise<Uint8Array | null> {
+  try {
+    const sharp = (await import('sharp')).default
+    return new Uint8Array(await sharp(bytes).rotate().jpeg({ quality: 85 }).toBuffer())
+  } catch {
+    return null
   }
 }
 
@@ -160,10 +154,11 @@ export async function buildInvoicePacket(
   if (!co.name || !co.mcdot)
     return { error: t(locale, 'finances.err.noCompany') }
 
-  // POD gate.
+  // POD gate. Все живые бумаги груза (корзина — нет): Rate Con, все BOL, все POD.
   const docs = (await sql`
-    SELECT kind, mime, REPLACE(TO_BASE64(data), CHAR(10 USING ascii), '') AS b64 FROM documents
-    WHERE load_id = ${load.id} AND company_id = ${load.companyId} ORDER BY kind`) as { kind: string; mime: string; b64: string }[]
+    SELECT id, kind, title, mime, REPLACE(TO_BASE64(data), CHAR(10 USING ascii), '') AS b64 FROM documents
+    WHERE load_id = ${load.id} AND company_id = ${load.companyId} AND deleted_at IS NULL
+      AND kind IN ('ratecon','bol','pod')`) as { id: number; kind: string; title: string; mime: string; b64: string }[]
   if (!docs.some((d) => d.kind === 'pod'))
     return { error: t(locale, 'finances.err.noPod') }
 
@@ -175,12 +170,12 @@ export async function buildInvoicePacket(
   const invDoc = await PDFDocument.load(invBytes)
   ;(await packet.copyPages(invDoc, invDoc.getPageIndices())).forEach((p) => packet.addPage(p))
 
-  // 2) supporting docs: rate con, then POD/BOL — that's the order brokers expect.
-  const order = ['ratecon', 'pod', 'bol']
-  for (const kind of order) {
-    for (const d of docs.filter((x) => x.kind === kind)) {
-      await appendDoc(packet, d.mime, Buffer.from(d.b64, 'base64')).catch(() => {})
-    }
+  // 2) бумаги: Rate Con → все BOL → все POD, каждая всеми страницами.
+  for (const d of packetOrder(docs)) {
+    let bytes: Uint8Array = Buffer.from(d.b64, 'base64')
+    if (sniff(bytes, d.mime) !== 'pdf') bytes = (await photoToJpg(bytes)) ?? bytes
+    const n = await appendFile(packet, bytes, d.mime).catch(() => 0)
+    if (!n) console.error(`invoice packet: load ${load.id} doc ${d.id} (${d.kind}, ${d.mime}) not added`)
   }
 
   const bytes = Buffer.from(await packet.save())
@@ -193,9 +188,13 @@ export async function buildInvoicePacket(
   const docId = (rows[0] as { id: number }).id
 
   await sql`
-    UPDATE loads SET invoice_number = ${invoiceNumber}, invoiced_at = NOW(6),
+    UPDATE loads SET invoice_number = ${invoiceNumber}, invoiced_at = COALESCE(invoiced_at, NOW(6)),
       status = CASE WHEN status IN ('quoted','booked','in_transit','delivered') THEN 'delivered' ELSE status END
     WHERE id = ${load.id} AND company_id = ${load.companyId}`
+  // Прежний пакет — в корзину (обратимо): на грузе один счёт, самый полный.
+  await sql`UPDATE documents SET deleted_at = NOW(6)
+            WHERE load_id = ${load.id} AND company_id = ${load.companyId} AND kind = 'invoice'
+              AND deleted_at IS NULL AND id < ${docId}`
   await retitleDocuments({ ids: [docId] })
 
   return { docId, invoiceNumber }
@@ -207,9 +206,27 @@ export async function buildInvoicePacket(
  * on someone remembering a manual button. Silent no-op if company info or the rate
  * con isn't ready yet — buildInvoicePacket's own gates just don't fire, and the load
  * stays visible in the AR page's "не выставлен" bucket until they are. */
-export async function autoInvoiceIfReady(companyId: CompanyId, loadId: number): Promise<void> {
+export async function autoInvoiceIfReady(
+  companyId: CompanyId,
+  loadId: number,
+  /** BOL или POD промежуточной точки: счёт не выписывать, только дополнить готовый пакет. */
+  opts: { refreshOnly?: boolean } = {},
+): Promise<void> {
   const load = await getLoad(companyId, loadId)
-  if (!load || load.invoicedAt) return
+  if (!load || load.paidAt) return
+  // Счёт уже есть, а пришла ещё бумага (второй POD, BOL) — пересобрать пакет, чтобы
+  // в нём было всё. Номер и дата счёта остаются прежними.
+  if (load.invoicedAt) {
+    try {
+      await buildInvoicePacket(load)
+    } catch {
+      // best-effort
+    }
+    revalidatePath(`/loads/${loadId}`)
+    revalidatePath('/docs')
+    return
+  }
+  if (opts.refreshOnly) return
   // Мультистоп: POD промежуточной выгрузки — не конец рейса. Пока не закрыта КАЖДАЯ
   // выгрузка (POD на её номер или отметка водителя), счёт не выписываем. POD без
   // номера остановки засчитывается только последней точке — именно он и есть

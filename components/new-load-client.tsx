@@ -51,16 +51,47 @@ export function NewLoadClient({
   const [scanKey, setScanKey] = useState(0) // remount the form to load a fresh scan
   const reqId = useRef(0)
   // Kept so "Повторить" can re-run the same file without asking to re-pick it.
-  const [lastFile, setLastFile] = useState<File | undefined>(undefined)
+  const [lastFiles, setLastFiles] = useState<File[]>([])
+  // Сколько страниц у прочитанного Rate Con — под ним вопрос «Есть ещё страница?».
+  const [pages, setPages] = useState(0)
 
-  async function handle(file: File | undefined) {
-    if (!file) return
+  /** Несколько фото/PDF одного Rate Con → один PDF: модель читает все страницы разом,
+   * в груз ложится один документ. */
+  async function combine(files: File[], my: number): Promise<{ file: File; pages: number } | null> {
+    const { mergeToPdf } = await import('@/lib/pdf-pages')
+    // Фото — через браузер: он поворачивает снимок по EXIF, иначе страница легла бы боком.
+    const parts = await Promise.all(
+      files.map(async (f) => {
+        const raw = new Uint8Array(await f.arrayBuffer())
+        const bytes = f.type.startsWith('image/') ? ((await browserJpg(raw)) ?? raw) : raw
+        return { bytes, mime: bytes === raw ? f.type : 'image/jpeg' }
+      }),
+    )
+    const res = await mergeToPdf(parts, browserJpg)
+    if (reqId.current !== my) return null
+    if (res.skipped) notify('error', t(locale, 'newLoad.pagesSkipped').replace('{n}', String(res.skipped)))
+    if (!res.pages) throw new Error(t(locale, 'newLoad.needPdfOrPhoto'))
+    return { file: new File([res.bytes as BlobPart], 'ratecon.pdf', { type: 'application/pdf' }), pages: res.pages }
+  }
+
+  async function handle(picked: File[] | FileList | null | undefined) {
+    const list = Array.from(picked ?? [])
+    if (!list.length) return
     const my = ++reqId.current
-    setLastFile(file)
+    setLastFiles(list)
     setError(null)
     setBusy(true)
     setAi('idle')
+    let file = list[0]!
     try {
+      let pageCount = 1
+      if (list.length > 1) {
+        const merged = await combine(list, my)
+        if (!merged) return
+        file = merged.file
+        pageCount = merged.pages
+      }
+      setPages(0)
       const isPdf = file.name.toLowerCase().endsWith('.pdf') || file.type === 'application/pdf'
       const isImage = file.type.startsWith('image/')
       if (!isPdf && !isImage) throw new Error(t(locale, 'newLoad.needPdfOrPhoto'))
@@ -73,6 +104,7 @@ export function NewLoadClient({
         const pdf = await extractPdf(file)
         if (reqId.current !== my) return
         text = pdf.text
+        pageCount = pdf.pages ?? pageCount
         fileRead = needsFileRead(pdf)
         // BOL вместо рейт-кона: ставки и окон в нём нет, «Ship/Due Date» стали бы
         // датами рейса. Не читаем и не сохраняем как рейт-кон.
@@ -103,6 +135,7 @@ export function NewLoadClient({
       if (reqId.current !== my) return
 
       if (res.ok) {
+        setPages(pageCount)
         setFields(res.fields)
         setScanKey((k) => k + 1)
         setAi('done')
@@ -130,6 +163,8 @@ export function NewLoadClient({
     reqId.current++
     setFields(null)
     setDocId(undefined)
+    setPages(0)
+    setLastFiles([])
     setAi('idle')
     setError(null)
     setScanKey((k) => k + 1)
@@ -157,7 +192,7 @@ export function NewLoadClient({
         onDrop={(e) => {
           e.preventDefault()
           setDrag(false)
-          handle(e.dataTransfer.files[0])
+          handle(e.dataTransfer.files)
         }}
         className={`mb-4 flex cursor-pointer items-center gap-3 rounded-2xl border p-4 transition-colors ${
           drag ? 'border-haul-500/50 bg-haul-500/[0.07]' : 'border-haul-500/30 bg-haul-500/[0.06] hover:bg-haul-500/10'
@@ -166,8 +201,12 @@ export function NewLoadClient({
         <input
           type="file"
           accept="application/pdf,.pdf,image/*"
+          multiple
           className="hidden"
-          onChange={(e) => handle(e.target.files?.[0])}
+          onChange={(e) => {
+            handle(e.target.files)
+            e.target.value = ''
+          }}
         />
         <span className="flex size-10 shrink-0 items-center justify-center rounded-xl bg-haul-500/20 text-[20px]">
           {busy ? '⏳' : '📷'}
@@ -186,9 +225,35 @@ export function NewLoadClient({
         <div className="mb-3 flex items-center gap-3">
           <p className="text-base text-bad-400">{error}</p>
           <Button variant="primary" size="sm" className="shrink-0" type="button"
-            onClick={() => handle(lastFile)}>
+            onClick={() => handle(lastFiles)}>
             {t(locale, 'newLoad.retry')}
           </Button>
+        </div>
+      )}
+      {/* Всегда спросить про следующую страницу: фото Rate Con часто приходит
+          постранично, а ставка и выгрузка бывают на второй странице. Добавленная
+          страница склеивается с прежними, и весь документ читается заново. */}
+      {fields && pages > 0 && !busy && (
+        <div
+          className={`mb-3 flex flex-wrap items-center gap-3 rounded-xl border px-3.5 py-2.5 text-sm ${
+            pages === 1 ? 'border-warn-400/40 bg-warn-400/[0.08] text-warn-200' : 'border-white/10 text-t2'
+          }`}
+        >
+          <span className="font-medium">{t(locale, 'newLoad.pagesAsk').replace('{n}', String(pages))}</span>
+          <label className="cursor-pointer rounded-lg bg-haul-500 px-3 py-1.5 font-semibold text-white hover:bg-haul-400">
+            {t(locale, 'newLoad.addPage')}
+            <input
+              type="file"
+              accept="application/pdf,.pdf,image/*"
+              multiple
+              className="hidden"
+              onChange={(e) => {
+                const more = Array.from(e.target.files ?? [])
+                e.target.value = ''
+                if (more.length) handle([...lastFiles, ...more])
+              }}
+            />
+          </label>
         </div>
       )}
       {fields && (
@@ -217,4 +282,19 @@ export function NewLoadClient({
       />
     </>
   )
+}
+
+/** HEIC/WebP и прочее, что pdf-lib не знает, — в JPG через браузер. Не вышло — null. */
+async function browserJpg(bytes: Uint8Array): Promise<Uint8Array | null> {
+  try {
+    const bmp = await createImageBitmap(new Blob([bytes as BlobPart]))
+    const canvas = document.createElement('canvas')
+    canvas.width = bmp.width
+    canvas.height = bmp.height
+    canvas.getContext('2d')!.drawImage(bmp, 0, 0)
+    const blob = await new Promise<Blob | null>((r) => canvas.toBlob(r, 'image/jpeg', 0.88))
+    return blob ? new Uint8Array(await blob.arrayBuffer()) : null
+  } catch {
+    return null
+  }
 }

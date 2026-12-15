@@ -21,6 +21,8 @@ export type PdfContent = {
   items: PdfItem[]
   /** Страниц без слоя текста — картинка внутри PDF. */
   imagePages: number
+  /** Всего страниц. */
+  pages?: number
 }
 
 export async function extractPdf(file: File): Promise<PdfContent> {
@@ -74,7 +76,7 @@ export async function extractPdf(file: File): Promise<PdfContent> {
     pages.push(pageText)
   }
 
-  return { text: pages.join('\n'), items, imagePages }
+  return { text: pages.join('\n'), items, imagePages, pages: doc.numPages }
 }
 
 /** Scanned rate cons have no text layer — say so instead of failing silently. */
