@@ -25,6 +25,7 @@ import { amazonDict } from './i18n/dict-amazon.ts'
 import { serviceDict } from './i18n/dict-service.ts'
 import { analyticsDict } from './i18n/dict-analytics.ts'
 import { papersDict } from './i18n/dict-papers.ts'
+import { reviewDict } from './i18n/dict-review.ts'
 import { leadsDict } from './i18n/dict-leads.ts'
 
 export type Locale = 'en' | 'ru' | 'es' | 'uk' | 'ro' | 'kk'
@@ -77,6 +78,7 @@ const DICT = {
   ...serviceDict,
   ...analyticsDict,
   ...papersDict,
+  ...reviewDict,
   ...leadsDict,
 } as const
 

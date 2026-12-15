@@ -42,6 +42,7 @@ import { docBelongs, getLoad, loadBelongs, truckBelongs } from '@/lib/loads'
 import { knownBrokerMc } from '@/lib/brokers'
 import type { HistoryLeg } from '@/lib/trip-history'
 import { autoInvoiceIfReady, buildInvoicePacket, type Company } from '@/lib/invoice'
+import { REVIEWED_KINDS, answerReview, queueDocReview, unreviewedDocIds } from '@/lib/doc-review'
 import { deleteSetting, dispatcherPhoneKey, getSetting, setSetting } from '@/lib/settings'
 import { tilePeople, tilesEnabled, writeLayout } from '@/lib/tiles'
 import { TILE_PAGES, TILE_SIZES, TILES_FOR_COOKIE, type TilePage, type TilePlacement } from '@/lib/tiles-core'
@@ -1799,6 +1800,8 @@ export async function uploadDocument(
     // Инвойс собирается по КОНЕЧНОМУ POD; POD промежуточной точки его не запускает.
     if (loadId && (kind === 'pod' || kind === 'bol'))
       await autoInvoiceIfReady(companyId, loadId, { refreshOnly: kind !== 'pod' || stopSeq != null })
+    // Каждый файл к грузу — на проверку: ИИ сверит его с грузом и задаст вопросы.
+    if (loadId && !paper && todoId == null && REVIEWED_KINDS.includes(kind)) await queueDocReview(companyId, loadId, [newId], locale)
     return { id: (rows[0] as { id: number }).id }
   } catch (e) {
     return { error: humanError(e, locale) }
@@ -2021,6 +2024,7 @@ export async function attachDocumentToLoad(docId: number, loadId: number): Promi
   revalidatePath('/docs')
   const kind = (rows[0] as { kind: string } | undefined)?.kind
   if (kind === 'pod' || kind === 'bol') await autoInvoiceIfReady(companyId, loadId, { refreshOnly: kind !== 'pod' })
+  if (kind && REVIEWED_KINDS.includes(kind)) await queueDocReview(companyId, loadId, [docId], await getLocale())
 }
 
 /** audit_log/logins have no company column of their own — they're keyed by a free-
@@ -2182,6 +2186,35 @@ export async function updateLoadDetails(loadId: number, p: LoadDetailsPatch): Pr
   revalidatePath(`/loads/${loadId}`)
   revalidatePath('/loads')
   revalidatePath('/', 'layout')
+}
+
+/** Ответ на вопрос проверки файла (components/doc-questions.tsx). */
+export async function answerDocQuestion(
+  reviewId: number,
+  questionId: string,
+  option: number,
+): Promise<{ error: string } | { action: import('@/lib/doc-review-core').ReviewAction }> {
+  const ro = await writeGuard()
+  if (ro) return ro
+  const locale = await getLocale()
+  const res = await answerReview(await companyScope(), reviewId, questionId, option)
+  if ('error' in res) return { error: t(locale, res.error === 'answered' ? 'review.err.answered' : 'review.err.notFound') }
+  revalidatePath('/loads')
+  return { action: res.action }
+}
+
+/** Проверить файл ещё раз — или все файлы груза, что ещё не проверялись. */
+export async function recheckDocs(loadId: number, docId?: number): Promise<{ error: string } | { queued: number }> {
+  const ro = await writeGuard()
+  if (ro) return ro
+  const locale = await getLocale()
+  const companyId = await companyScope()
+  if (!(await loadBelongs(companyId, loadId))) return { error: t(locale, 'actions.loadNotFound') }
+  const ids = docId ? [docId] : await unreviewedDocIds(companyId, loadId)
+  if (docId && !(await docBelongs(companyId, docId))) return { error: t(locale, 'actions.docNotFound') }
+  // Первую проверку ставим сразу (строка «Проверяю…» появится уже в ответе), остальные — после.
+  await queueDocReview(companyId, loadId, ids, locale)
+  return { queued: ids.length }
 }
 
 /**

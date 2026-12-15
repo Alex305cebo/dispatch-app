@@ -7,6 +7,7 @@ import { listLoads } from '@/lib/loads'
 import { activeLoadsByTruck } from '@/lib/map'
 import { eventSeq, nextOpenStop, stopsFrom } from '@/lib/stops'
 import { autoInvoiceIfReady } from '@/lib/invoice'
+import { REVIEWED_KINDS, queueDocReview } from '@/lib/doc-review'
 import { addLoadEvent, listLoadEvents } from '@/lib/load-events'
 
 export const dynamic = 'force-dynamic'
@@ -125,6 +126,7 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ token: str
     if (files.reduce((sum, f) => sum + f.size, 0) > MAX_TOTAL_BYTES)
       return NextResponse.json({ error: 'too large' }, { status: 413 })
     let saved = 0
+    const newIds: number[] = []
     for (const file of files) {
       if (file.size > MAX_BYTES) continue
       const hex = Buffer.from(await file.arrayBuffer()).toString('hex')
@@ -136,8 +138,11 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ token: str
         VALUES (${truck.id}, ${load?.id ?? null}, ${kind}, ${title},
                 ${file.type || 'application/octet-stream'}, ${file.size}, UNHEX(${hex}), ${truck.companyId})`
       if (ins.insertId) await retitleDocuments({ ids: [ins.insertId] })
+      if (ins.insertId && load && REVIEWED_KINDS.includes(kind)) newIds.push(Number(ins.insertId))
       saved++
     }
+    // Бумаги водителя — на проверку против груза; вопросы увидит диспетчер.
+    if (load && newIds.length) await queueDocReview(truck.companyId, load.id, newIds, 'ru')
     if (saved)
       await addLoadEvent(truck.companyId, load?.id ?? null, truck.id, 'photo', `${kind.toUpperCase()} × ${saved}`)
     if (load && (kind === 'pod' || kind === 'bol'))

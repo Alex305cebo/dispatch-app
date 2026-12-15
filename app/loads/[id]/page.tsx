@@ -27,6 +27,8 @@ import { LoadEditNumbers } from '@/components/load-edit-numbers'
 import { BrokerNotes } from '@/components/broker-notes'
 import { TruckForm } from '@/components/truck-form'
 import { DocList, DocUpload } from '@/components/docs'
+import { DocQuestions } from '@/components/doc-questions'
+import { listDocReviews, unreviewedDocIds, type DocReview } from '@/lib/doc-review'
 import { InvoiceBox } from '@/components/invoice-actions'
 import { RateConButton } from '@/components/ratecon-button'
 import { BackButton } from '@/components/back-button'
@@ -92,12 +94,19 @@ export default async function Page({ params }: { params: Promise<{ id: string }>
   // Four independent reads, in parallel. They used to be four separate awaits in a row,
   // and only the first actually depends on `load` — the other three were simply queued
   // behind each other, in front of loadMapData()'s external routing call at the end.
-  const [truck, docs, company, fleet] = await Promise.all([
+  const [truck, docs, company, fleet, reviews, unreviewed] = await Promise.all([
     truckForLoad(companyId, load),
     listDocs(companyId, { loadId: load.id }),
     getCompany(),
     // GPS парка — для карты и плиток под ней; без него карточка открывается.
     soft(fleetStatusByUnit(), new Map() as Awaited<ReturnType<typeof fleetStatusByUnit>>),
+    // Проверка файлов: вопросы диспетчеру. Сбой здесь не должен ронять карточку.
+    soft(listDocReviews(companyId, load.id), [] as DocReview[]),
+    // Кнопка «Проверить файлы» — только там, где есть ключ ИИ (не свой кабинет).
+    soft(
+      import('@/lib/keys').then(async ({ geminiKey }) => ((await geminiKey()) ? (await unreviewedDocIds(companyId, load.id)).length : 0)),
+      0,
+    ),
   ])
   // Прицеп для кнопки трака + наш средний $/милю по этому направлению. Оба нужны
   // только для показа, поэтому идут вторым параллельным заходом, уже зная truck.id.
@@ -611,6 +620,7 @@ export default async function Page({ params }: { params: Promise<{ id: string }>
         {t(locale, 'loadDetail.docsHeading')}
         <Info text={t(locale, 'loadDetail.docsInfo')} />
       </h2>
+      <DocQuestions loadId={load.id} reviews={reviews} unreviewed={companyId === 'demo' ? 0 : unreviewed} />
       <DocUpload loadId={load.id} />
       <DocList docs={docs} />
     </section>

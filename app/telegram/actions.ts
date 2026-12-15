@@ -19,6 +19,7 @@ import { activeLoadForTruck } from '@/lib/loads'
 import { createLoadFromRc } from '@/app/actions'
 import { classifyDocument, type DocClass } from '@/lib/ai-doc'
 import { autoInvoiceIfReady } from '@/lib/invoice'
+import { REVIEWED_KINDS, queueDocReview } from '@/lib/doc-review'
 import { sql } from '@/lib/db'
 import { demoReadOnly, getCurrentUser, verifyMyPassword, type CurrentUser } from '@/lib/session'
 import { can } from '@/lib/capabilities-server'
@@ -261,6 +262,7 @@ export async function tgAttachToLoad(
               ${`${kind.toUpperCase()} #${truck.number} tg.${ext}`}, ${media.mime}, ${media.bytes.length},
               UNHEX(${media.bytes.toString('hex')}), 'default')`
     if (ins.insertId) await retitleDocuments({ ids: [ins.insertId] })
+    if (loadId && ins.insertId && REVIEWED_KINDS.includes(kind)) await queueDocReview('default', loadId, [Number(ins.insertId)], locale)
     revalidatePath('/docs')
     revalidatePath(`/trucks/${truck.truckId}`)
     if (loadId) revalidatePath(`/loads/${loadId}`)
