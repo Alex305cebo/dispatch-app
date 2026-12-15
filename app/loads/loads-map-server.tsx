@@ -13,8 +13,8 @@ import type { LoadMetrics } from '@/components/loads-toolbar'
 import { LoadsMap, type LoadsMapRow } from './loads-map'
 
 // Тот же порядок источников, что у cityCoordsBest (lib/geo-routing.ts): адрес через
-// Mapbox, потом Census, потом свободный поиск; город — последним.
-const GEO_PREFIXES = ['geo:mapbox:', 'geo:census:', 'geo:']
+// Mapbox, HERE, Census, свободный поиск, улица без номера; город — последним.
+const GEO_PREFIXES = ['geo:mapbox:', 'geo:here:', 'geo:census:', 'geo:', 'geo:street:']
 const norm = (v: string) => v.toLowerCase().trim()
 
 /**
