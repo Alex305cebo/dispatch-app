@@ -136,7 +136,8 @@ export async function intakeDriverMedia(): Promise<{ attached: number; skipped: 
             // A dispatcher only ever has POD/BOL/rate con, never an "invoice" of their
             // own — the invoice is generated FROM the POD, so once it lands there's no
             // manual step.
-            if (kind === 'pod' && target) await autoInvoiceIfReady(REAL, target.id)
+            if ((kind === 'pod' || kind === 'bol') && target)
+              await autoInvoiceIfReady(REAL, target.id, { refreshOnly: kind !== 'pod' })
             // Автоответа водителю здесь НЕТ и быть не должно. Раньше на каждый
             // присланный файл уходила квитанция («POD получил, спасибо 👍») от
             // имени диспетчера. Правило владельца: приложение не пишет в Telegram

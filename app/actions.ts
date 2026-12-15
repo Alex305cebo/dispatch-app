@@ -1797,7 +1797,8 @@ export async function uploadDocument(
     // A dispatcher only ever has POD/BOL/rate con, never an "invoice" of their own —
     // the invoice is generated FROM the POD, so once it lands there's no manual step.
     // Инвойс собирается по КОНЕЧНОМУ POD; POD промежуточной точки его не запускает.
-    if (loadId && kind === 'pod' && stopSeq == null) await autoInvoiceIfReady(companyId, loadId)
+    if (loadId && (kind === 'pod' || kind === 'bol'))
+      await autoInvoiceIfReady(companyId, loadId, { refreshOnly: kind !== 'pod' || stopSeq != null })
     return { id: (rows[0] as { id: number }).id }
   } catch (e) {
     return { error: humanError(e, locale) }
@@ -1968,7 +1969,7 @@ export async function setDocumentKind(docId: number, kind: string): Promise<{ er
   revalidatePath('/docs')
   if (loadId) {
     revalidatePath(`/loads/${loadId}`)
-    if (kind === 'pod') await autoInvoiceIfReady(companyId, loadId)
+    if (kind === 'pod' || kind === 'bol') await autoInvoiceIfReady(companyId, loadId, { refreshOnly: kind !== 'pod' })
   }
 }
 
@@ -2018,7 +2019,8 @@ export async function attachDocumentToLoad(docId: number, loadId: number): Promi
   const rows = upd.affectedRows ? await sql`SELECT kind FROM documents WHERE id = ${docId}` : []
   revalidatePath(`/loads/${loadId}`)
   revalidatePath('/docs')
-  if ((rows[0] as { kind: string } | undefined)?.kind === 'pod') await autoInvoiceIfReady(companyId, loadId)
+  const kind = (rows[0] as { kind: string } | undefined)?.kind
+  if (kind === 'pod' || kind === 'bol') await autoInvoiceIfReady(companyId, loadId, { refreshOnly: kind !== 'pod' })
 }
 
 /** audit_log/logins have no company column of their own — they're keyed by a free-

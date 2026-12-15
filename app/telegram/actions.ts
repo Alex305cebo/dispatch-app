@@ -292,7 +292,7 @@ export async function tgAttachToLoad(
     const picked = rows[0]
     if (!picked) return { error: t(locale, 'telegram.actions.noActiveLoad') }
     await save(picked.id)
-    if (kind === 'pod') await autoInvoiceIfReady('default', picked.id)
+    if (kind === 'pod' || kind === 'bol') await autoInvoiceIfReady('default', picked.id, { refreshOnly: kind !== 'pod' })
     return { ok: true, loadId: picked.id, loadRoute: `${picked.origin ?? ''} → ${picked.destination ?? ''}` }
   }
 
@@ -301,7 +301,7 @@ export async function tgAttachToLoad(
   const load = await activeLoadForTruck('default', truck.truckId)
   if (!load) return { error: t(locale, 'telegram.actions.noActiveLoad') }
   await save(load.id)
-  if (kind === 'pod') await autoInvoiceIfReady('default', load.id)
+  if (kind === 'pod' || kind === 'bol') await autoInvoiceIfReady('default', load.id, { refreshOnly: kind !== 'pod' })
   return { ok: true, loadId: load.id, loadRoute: `${load.origin ?? ''} → ${load.destination ?? ''}` }
 }
 
