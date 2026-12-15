@@ -1,3 +1,4 @@
+import { workspaceSetup } from '@/lib/workspace-setup'
 import { after } from 'next/server'
 import { ensureDocTitles } from '@/lib/doc-title'
 import type { Metadata, Viewport } from 'next'
@@ -114,6 +115,8 @@ export default async function RootLayout({ children }: { children: React.ReactNo
   // Вводная экскурсия (админу и гостю демо); открывается карточкой на «Обзоре». Отдельно от chrome и с тем же
   // .catch: не открылась настройка — это не повод не пустить человека в приложение.
   const tour = await tourSteps(user, locale).catch(() => null)
+  // Свой кабинет: сколько ещё не заполнено «Перед работой» — цифра у «Настроек».
+  const setupLeft = (await workspaceSetup(user).catch(() => null))?.filter((i) => !i.done).length ?? 0
 
   return (
     // suppressHydrationWarning: the inline script sets data-theme / data-accent /
@@ -136,6 +139,7 @@ export default async function RootLayout({ children }: { children: React.ReactNo
             user={user}
             showTelegram={chrome?.[2] ?? false}
             urgentDocs={urgentDocs}
+            setupLeft={setupLeft}
             tilesEnabled={chrome?.[3] ?? false}
             showMoney={chrome?.[4] ?? false}
             dispatcherPhone={chrome?.[5] ?? ''}

@@ -11,8 +11,11 @@
 
 import { useEffect, useRef, useState } from 'react'
 import { AnimatePresence, motion } from 'motion/react'
-import { CircleAlert, CircleCheck, Info, TriangleAlert } from 'lucide-react'
-import { useNotes, type NoteKind } from '@/lib/notify'
+import Link from 'next/link'
+import { CircleAlert, CircleCheck, Info, Settings, TriangleAlert } from 'lucide-react'
+import { useNotes, type Note, type NoteKind } from '@/lib/notify'
+import { useLocale } from '@/components/locale-provider'
+import { t } from '@/lib/i18n'
 
 const TONE: Record<NoteKind, { ring: string; icon: string; Icon: typeof CircleCheck }> = {
   ok: { ring: 'ring-good-500/30', icon: 'text-good-400', Icon: CircleCheck },
@@ -28,7 +31,8 @@ const LIFETIME = { ok: 3200, msg: 3200, warn: 5000, error: 6500 } as const
 
 export function Toaster() {
   const notes = useNotes()
-  const [live, setLive] = useState<{ id: number; kind: NoteKind; text: string }[]>([])
+  const locale = useLocale()
+  const [live, setLive] = useState<Pick<Note, 'id' | 'kind' | 'text' | 'href' | 'action'>[]>([])
   // Notes that already existed when this mounted are history, not news — without this
   // the whole backlog would fly in as toasts on every full page load.
   const seen = useRef<Set<number> | null>(null)
@@ -44,7 +48,7 @@ export function Toaster() {
     // «Настройках» не включены всплывающие окна (19.11.26).
     for (let i = fresh.length - 1; i >= 0; i--) if (fresh[i]!.quiet) fresh.splice(i, 1)
     if (fresh.length === 0) return
-    setLive((cur) => [...fresh.map((n) => ({ id: n.id, kind: n.kind, text: n.text })), ...cur].slice(0, 4))
+    setLive((cur) => [...fresh.map((n) => ({ id: n.id, kind: n.kind, text: n.text, href: n.href, action: n.action })), ...cur].slice(0, 4))
     for (const n of fresh) {
       setTimeout(() => setLive((cur) => cur.filter((x) => x.id !== n.id)), LIFETIME[n.kind])
     }
@@ -71,7 +75,19 @@ export function Toaster() {
               className={`panel pointer-events-auto flex max-w-sm cursor-pointer items-center gap-2.5 px-3.5 py-2.5 ring-1 ${tone.ring}`}
             >
               <tone.Icon size={16} strokeWidth={2.5} className={`shrink-0 ${tone.icon}`} />
-              <span className="text-base text-t1">{n.text}</span>
+              <span className="flex flex-col items-start gap-2">
+                <span className="text-base text-t1">{n.text}</span>
+                {/* «ИИ не настроен» — кнопка прямо в настройку, а не только текст. */}
+                {n.action === 'ai-setup' && n.href && (
+                  <Link
+                    href={n.href}
+                    className="inline-flex min-h-9 items-center gap-1.5 rounded-lg bg-haul-500 px-3 text-sm font-semibold text-white hover:bg-haul-400"
+                  >
+                    <Settings size={14} aria-hidden />
+                    {t(locale, 'setup.ai.button')}
+                  </Link>
+                )}
+              </span>
             </motion.div>
           )
         })}

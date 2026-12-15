@@ -1,5 +1,5 @@
 import { after, NextResponse, type NextRequest } from 'next/server'
-import { geminiKey, aiModelPref } from '@/lib/keys'
+import { geminiKey, aiModelPref, workspaceGeminiKey } from '@/lib/keys'
 import { getLocale } from '@/lib/i18n-server'
 import { companyScope, getCurrentUser } from '@/lib/session'
 import { t } from '@/lib/i18n'
@@ -22,7 +22,7 @@ async function guard(): Promise<NextResponse | null> {
   const user = await getCurrentUser()
   if (!user) return NextResponse.json({ error: t(await getLocale(), 'actions.signInRequired') }, { status: 401 })
   if (user.isDemo) return NextResponse.json({ error: t(await getLocale(), 'actions.demoAiOff') }, { status: 403 })
-  if (user.isWorkspace) return NextResponse.json({ error: t(await getLocale(), 'actions.workspaceAiOff') }, { status: 403 })
+  if (user.isWorkspace && !(await workspaceGeminiKey())) return NextResponse.json({ error: t(await getLocale(), 'actions.workspaceAiOff') }, { status: 403 })
   return null
 }
 

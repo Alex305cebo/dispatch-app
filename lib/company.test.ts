@@ -37,6 +37,8 @@ test('ключи настроек: у кабинета свои реквизит
   assert.equal(companySettingKey('facility_note:x', 'wab'), 'c:wab:facility_note:x')
   assert.equal(companySettingKey('factoring_settings', 'wab'), 'c:wab:factoring_settings')
   assert.equal(companySettingKey('detention_rate_hr', 'wab'), 'c:wab:detention_rate_hr')
+  assert.equal(companySettingKey('ws_gemini_key', 'wab'), 'c:wab:ws_gemini_key')
+  assert.equal(companySettingKey('gemini_api_key', 'wab'), 'gemini_api_key')
   // Ключи установки и кэши — общие.
   assert.equal(companySettingKey('gemini_api_key', 'wab'), 'gemini_api_key')
   assert.equal(companySettingKey('open_access', 'wab'), 'open_access')

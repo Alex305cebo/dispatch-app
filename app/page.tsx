@@ -30,6 +30,8 @@ import { WidgetGrid, type Widget } from '@/components/widget-grid'
 import { TodayFeed, type FeedSection, type FeedTone } from '@/components/today-feed'
 import { idleMarkets, needsLoadItems, needsLoadRows } from '@/components/needs-load'
 import { TourCard } from '@/components/tour-card'
+import { SetupChecklist } from '@/components/setup-checklist'
+import { workspaceSetup } from '@/lib/workspace-setup'
 import { FleetHeatmap } from '@/components/fleet-heatmap'
 import { ProfitCard, type ProfitView } from '@/components/profit-card'
 import {
@@ -550,6 +552,9 @@ export default async function Page() {
   // Те же шаги, что у экскурсии в layout (cache — один запрос). null — показывать
   // нечего: диспетчер или админ, который уже нажал «Готово».
   const tour = await tourSteps(user, locale).catch(() => null)
+  // Свой кабинет: пока не всё заполнено — «Перед работой» первым делом (12/15/26).
+  const setup = await workspaceSetup(user).catch(() => null)
+  const setupLeft = setup && setup.some((i) => !i.done) ? setup : null
 
   return (
     <main className="page">
@@ -563,6 +568,8 @@ export default async function Page() {
           </Button>
         }
       />
+
+      {setupLeft && <SetupChecklist items={setupLeft} locale={locale} />}
 
       {tour && <TourCard total={tour.length} done={tour.filter((s) => s.done).length} persist={user?.isDemo ? 'session' : 'local'} />}
 

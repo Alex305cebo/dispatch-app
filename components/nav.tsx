@@ -161,6 +161,7 @@ export function Nav({
   user,
   showTelegram,
   urgentDocs,
+  setupLeft = 0,
   tilesEnabled,
   showMoney = false,
   dispatcherPhone = '',
@@ -174,6 +175,8 @@ export function Nav({
   /** Count of truck/driver documents overdue or ≤30 days out — badged on Траки so
    * it's visible from any page, not just the one banner on the dashboard. */
   urgentDocs: number
+  /** Свой кабинет: сколько пунктов «Перед работой» не заполнено — точка у «Настроек». */
+  setupLeft?: number
   /** Разрешена ли перестановка плиток: выключатель живёт в меню аккаунта. */
   tilesEnabled: boolean
   /** Право «Финансы»: без него пункта «Деньги» нет (страница и сама не пустит). */
@@ -441,6 +444,14 @@ export function Nav({
                   title={`${t(locale, 'nav.urgentDocs')}: ${urgentDocs}`}
                 >
                   {urgentDocs > 9 ? '9+' : urgentDocs}
+                </span>
+              )}
+              {it.href === '/admin' && setupLeft > 0 && (
+                <span
+                  className="nums absolute -right-1.5 -top-1.5 flex size-3.5 items-center justify-center rounded-full bg-warn-400 text-[8px] font-bold text-ink-950"
+                  title={`${t(locale, 'nav.setupLeft')}: ${setupLeft}`}
+                >
+                  {setupLeft}
                 </span>
               )}
             </span>

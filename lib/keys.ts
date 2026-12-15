@@ -38,13 +38,21 @@ export async function geminiKeySource(): Promise<'settings' | 'env' | null> {
 /** Google AI key — rate-con parsing and document classification. '' when unset, which
  * every call site already handles by degrading instead of throwing. */
 export async function geminiKey(): Promise<string> {
-  // Ключ Gemini — владельца установки, и дневная квота у него одна. Свой кабинет
-  // диспетчера (lib/company.ts) его не тратит: для кабинета ключа как будто нет, и
-  // каждое место, читающее документы, уже умеет работать без него.
+  // Ключ Gemini владельца установки кабинет не тратит — квота у владельца одна. У
+  // кабинета свой бесплатный ключ (ws_gemini_key, вводит сам в «Настройках» → «ИИ»);
+  // нет его — ключа как будто нет, и каждое место, читающее документы, это умеет.
   const { getCurrentUser } = await import('./session.ts')
-  if ((await getCurrentUser().catch(() => null))?.isWorkspace) return ''
+  if ((await getCurrentUser().catch(() => null))?.isWorkspace) return workspaceGeminiKey()
   return keyFrom('gemini_api_key', process.env.GEMINI_API_KEY)
 }
+
+/** Свой ключ Gemini кабинета (lib/company.ts приставит c:<id>:). Без запасного ключа
+ * из окружения — тот принадлежит владельцу установки. */
+export async function workspaceGeminiKey(): Promise<string> {
+  return ((await getSetting(WS_GEMINI_KEY)) ?? '').trim()
+}
+
+export const WS_GEMINI_KEY = 'ws_gemini_key'
 
 /** FMCSA WebKey — broker authority lookups. Free, issued instantly. */
 export function fmcsaKey(): Promise<string> {

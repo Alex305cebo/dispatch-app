@@ -182,6 +182,8 @@ export function CompanyForm({ initial }: { initial: Company }) {
               if (res?.error) notify('error', res.error)
               else {
                 notify('ok', t(locale, 'finances.form.saved'))
+                // «Перед работой» в «Настройках» перечитает, что уже заполнено.
+                router.refresh()
               }
             })
           }>

@@ -13,6 +13,7 @@
 // «Обновить», опросы по таймеру, выход из аккаунта и смена языка (там меняется кука,
 // а не данные).
 
+import { workspaceGeminiKey } from '@/lib/keys'
 import { retitleDocuments } from '@/lib/doc-title'
 import { DOC_KINDS } from '@/lib/docs'
 import { revalidatePath } from 'next/cache'
@@ -77,7 +78,9 @@ async function aiGuard(): Promise<{ error: string } | null> {
   const user = await getCurrentUser()
   if (!user) return { error: t(await getLocale(), 'actions.signInRequired') }
   if (user.isDemo) return { error: t(await getLocale(), 'actions.demoAiOff') }
-  if (user.isWorkspace) return { error: t(await getLocale(), 'actions.workspaceAiOff') }
+  // Кабинет читает документы своим ключом (lib/keys.ts); нет ключа — подсказка, где
+  // его вставить (уведомление само добавит кнопку «Настроить ИИ», lib/ai-setup.ts).
+  if (user.isWorkspace && !(await workspaceGeminiKey())) return { error: t(await getLocale(), 'actions.workspaceAiOff') }
   return null
 }
 
@@ -3286,7 +3289,7 @@ export async function readBoardScreenshot(
   const who = await getCurrentUser()
   if (!who) return { error: t(locale, 'actions.signInRequired') }
   if (who.isDemo) return { error: t(locale, 'plan.boardDemo') }
-  if (who.isWorkspace) return { error: t(locale, 'actions.workspaceAiOff') }
+  if (who.isWorkspace && !(await workspaceGeminiKey())) return { error: t(locale, 'actions.workspaceAiOff') }
   // Список DAT не влезает в один экран — до четырёх скриншотов за раз.
   const files = fd
     .getAll('file')
