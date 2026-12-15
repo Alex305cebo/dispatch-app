@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { distToPathMiles, haversineMiles, simplifyPath, deadheadEstimate, bearing, type LatLng, plausibleNaFix, trailSegments, overlapSlots, splitShared} from './geo.ts'
+import { distToPathMiles, haversineMiles, simplifyPath, deadheadEstimate, bearing, type LatLng, plausibleNaFix, trailSegments, overlapSlots, splitShared, streetParts } from './geo.ts'
 
 const CHICAGO: LatLng = { lat: 41.8781, lng: -87.6298 }
 const DALLAS: LatLng = { lat: 32.7767, lng: -96.797 }
@@ -251,4 +251,20 @@ test('без общих ячеек путь остаётся одним спло
   const parts = splitShared([MEMPHIS, NASHVILLE], new Set())
   assert.equal(parts.length, 1)
   assert.equal(parts[0]!.shared, false)
+})
+
+test('streetParts: улица без номера дома из адреса Rate Con', () => {
+  assert.deepEqual(streetParts('2328 POINT MALLARD DR. SE, DECATUR, AL 35601'), {
+    street: 'POINT MALLARD DR SE',
+    city: 'DECATUR',
+    state: 'AL',
+  })
+  assert.deepEqual(streetParts('1784 Pan American St., CALEXICO, CA 92231'), {
+    street: 'Pan American St',
+    city: 'CALEXICO',
+    state: 'CA',
+  })
+  assert.equal(streetParts('2471 Palumbo Dr STE 150, Lexington, KY 40509')?.street, 'Palumbo Dr')
+  assert.equal(streetParts('CALEXICO, CA 92231'), null)
+  assert.equal(streetParts('Main St, Dallas, TX'), null) // без номера дома — это не адрес склада
 })

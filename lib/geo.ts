@@ -317,3 +317,20 @@ export function splitShared(
   }
   return out.length ? out : [{ coords: path, shared: false }]
 }
+
+/** «2328 POINT MALLARD DR. SE, DECATUR, AL 35601» → улица без номера дома, город, штат.
+ * Null, если адрес не похож на «номер улица, город, ST [индекс]». */
+export function streetParts(address: string): { street: string; city: string; state: string } | null {
+  const parts = address.split(',').map((s) => s.trim()).filter(Boolean)
+  if (parts.length < 3) return null
+  const stM = /^([A-Za-z]{2})\b/.exec(parts[parts.length - 1]!)
+  if (!stM) return null
+  const city = parts[parts.length - 2]!
+  const street = parts[parts.length - 3]!
+    .replace(/^\d+[A-Za-z]?\s+/, '')
+    .replace(/(?:\b(?:STE|SUITE|UNIT|BLDG)\b|#).*$/i, '')
+    .replace(/\./g, '')
+    .trim()
+  if (!street || /^\d/.test(street) || street === parts[parts.length - 3]) return null
+  return { street, city, state: stM[1]!.toUpperCase() }
+}

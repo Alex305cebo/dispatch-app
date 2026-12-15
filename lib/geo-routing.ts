@@ -5,10 +5,11 @@
 
 import { getSetting, setSetting } from './settings.ts'
 import { sql } from './db.ts'
-import { cacheCell, haversineMiles, simplifyPath } from './geo.ts'
+import { cacheCell, haversineMiles, simplifyPath, streetParts } from './geo.ts'
 import { t, type Locale } from './i18n.ts'
 import { stateOf } from './us-state.ts'
 import { zipState } from './zip-state.ts'
+import { hereKey } from './keys.ts'
 
 /**
  * Внешний запрос с ЖЁСТКИМ сроком ответа.
@@ -162,6 +163,104 @@ async function geocodeCensus(address: string): Promise<LatLng | null> {
   }
 }
 
+/** Потолок обращений к геокодеру HERE за месяц. Бесплатный объём Geocoding & Search у
+ * HERE — десятки тысяч в месяц, но способ оплаты у владельца привязан, а лимита расходов
+ * у них нет (см. lib/tolls-here.ts), поэтому защита — свой счётчик с большим запасом.
+ * Каждый адрес спрашивается один раз за всю жизнь (кэш навсегда, промахи тоже), так что
+ * 1000 в месяц — это тысяча НОВЫХ складов. */
+const HERE_GEO_MONTHLY_CAP = 1000
+
+function hereGeoMonthKey(): string {
+  const d = new Date()
+  return `here_geo_calls:${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`
+}
+
+/**
+ * HERE Geocoding — точный адрес склада. 12/15/26: «1784 Pan American St., Calexico, CA
+ * 92231» и «2328 Point Mallard Dr SE, Decatur, AL 35601» из Rate Con не знают ни Census,
+ * ни Nominatim (проверено вживую: пустой ответ у обоих), и пин пикапа вставал в центр
+ * индекса/города. Ключ тот же, что у толлов (Админка → here_api_key). Принимается только
+ * попадание в дом или улицу: ответ «город»/«индекс» хуже нашего собственного запаса.
+ */
+async function geocodeHere(address: string): Promise<LatLng | null> {
+  const key = `geo:here:${address.toLowerCase().trim()}`
+  const hit = await getSetting(key)
+  if (hit === '-') return null
+  if (hit) {
+    const [lat, lng] = hit.split(',').map(Number)
+    return lat && lng ? { lat, lng } : null
+  }
+  const apiKey = await hereKey().catch(() => '')
+  if (!apiKey) return null
+  const used = Number((await getSetting(hereGeoMonthKey())) ?? 0) || 0
+  if (used >= HERE_GEO_MONTHLY_CAP) return null
+  try {
+    await setSetting(hereGeoMonthKey(), String(used + 1))
+    const params = new URLSearchParams({ q: address, in: 'countryCode:USA', limit: '1', apiKey })
+    const res = await fetchSoon(`https://geocode.search.hereapi.com/v1/geocode?${params}`)
+    if (!res.ok) return null
+    const j = (await res.json()) as {
+      items?: { resultType?: string; position?: { lat: number; lng: number } }[]
+    }
+    const it = j?.items?.[0]
+    const exactEnough = ['houseNumber', 'street', 'intersection', 'addressBlock', 'place'].includes(
+      it?.resultType ?? '',
+    )
+    const p = it?.position
+    if (!exactEnough || !p || !Number.isFinite(p.lat) || !Number.isFinite(p.lng)) {
+      await setSetting(key, '-')
+      return null
+    }
+    const pt = { lat: Number(p.lat), lng: Number(p.lng) }
+    await setSetting(key, `${pt.lat},${pt.lng}`)
+    return pt
+  } catch {
+    return null
+  }
+}
+
+/**
+ * Улица без номера дома (Nominatim, структурный запрос) — последний шанс ДО индекса.
+ * Номера домов в OSM у складов часто нет, а сама улица есть: «Point Mallard Drive
+ * Southeast» нашлась, хотя «2328 …» — нет. Пин встаёт на улицу склада, а не в центр
+ * индекса за несколько миль. Промахи кэшируются, как у Census.
+ */
+async function geocodeStreet(address: string): Promise<LatLng | null> {
+  const sp = streetParts(address)
+  if (!sp) return null
+  const key = `geo:street:${address.toLowerCase().trim()}`
+  const hit = await getSetting(key)
+  if (hit === '-') return null
+  if (hit) {
+    const [lat, lng] = hit.split(',').map(Number)
+    return lat && lng ? { lat, lng } : null
+  }
+  try {
+    const params = new URLSearchParams({
+      format: 'json',
+      limit: '1',
+      countrycodes: 'us',
+      street: sp.street,
+      city: sp.city,
+      state: sp.state,
+    })
+    const res = await fetchSoon(`https://nominatim.openstreetmap.org/search?${params}`, {
+      headers: { 'User-Agent': 'DispatchApp/1.0 (fleet tool)' },
+    })
+    if (!res.ok) return null
+    const arr = (await res.json()) as { lat: string; lon: string }[]
+    if (!arr[0]) {
+      await setSetting(key, '-')
+      return null
+    }
+    const pt = { lat: Number(arr[0].lat), lng: Number(arr[0].lon) }
+    await setSetting(key, `${pt.lat},${pt.lng}`)
+    return pt
+  } catch {
+    return null
+  }
+}
+
 /** ZIP → coords via Nominatim's structured postalcode query — a tighter area (a few
  * square miles) than a whole city, and resolves for plenty of addresses Nominatim's
  * freeform search can't match at all (see cityCoordsBest). Cached like geocode(). */
@@ -237,10 +336,16 @@ export async function cityCoordsBest(
     // только точным попаданием; Nominatim молча роняет номер и «находит» ближайшую
     // похожую улицу — проверено: «5201 Fairfield Road, Pine Bluff» он ставил на
     // Paper Mill Road в двух милях, и пин пикапа стоял не у того дока.
+    // HERE — знает склады, которых нет ни в Census, ни в OSM (12/15/26, Calexico/Decatur).
+    const here = await geocodeHere(address)
+    if (trust(here)) return here
     const census = await geocodeCensus(address)
     if (trust(census)) return census
     const exact = await geocode(address)
     if (trust(exact)) return exact
+    // Номер дома не нашёлся нигде — хотя бы улица склада, а не центр индекса.
+    const street = await geocodeStreet(address)
+    if (trust(street)) return street
   }
   return cityPt
 }
