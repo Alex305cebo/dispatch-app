@@ -1,6 +1,7 @@
 'use client'
 
 import { useSyncExternalStore } from 'react'
+import { AI_SETUP_HREF, isAiSetupError } from './ai-setup.ts'
 
 export type NoteKind = 'ok' | 'warn' | 'error' | 'msg'
 
@@ -16,6 +17,8 @@ export type Note = {
   read: boolean
   /** Только в колокольчик, без всплывающего окна (события из /api/alerts, 19.11.26). */
   quiet?: boolean
+  /** Кнопка в самом уведомлении (сейчас — «Настроить ИИ»): href ведёт туда же. */
+  action?: 'ai-setup'
 }
 
 // ponytail: module-level store + useSyncExternalStore (React's own API). A state
@@ -29,8 +32,12 @@ function emit() {
 }
 
 export function notify(kind: NoteKind, text: string, from?: string, href?: string, opts?: { quiet?: boolean; read?: boolean }): void {
+  // «ИИ в кабинете не настроен» — откуда бы ни пришло, ведёт прямо в настройку.
+  const aiSetup = kind === 'error' && isAiSetupError(text)
+  if (aiSetup) href = AI_SETUP_HREF
+  const action = aiSetup ? ('ai-setup' as const) : undefined
   // Newest first, capped — this is a feed, not an archive.
-  notes = [{ id: ++seq, kind, text, from, href, at: Date.now(), read: !!opts?.read, quiet: opts?.quiet }, ...notes].slice(0, 50)
+  notes = [{ id: ++seq, kind, text, from, href, at: Date.now(), read: !!opts?.read, quiet: opts?.quiet, action }, ...notes].slice(0, 50)
   emit()
 }
 

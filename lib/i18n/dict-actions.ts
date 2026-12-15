@@ -98,13 +98,15 @@ export const actionsDict = {
     ro: 'În demo citirea documentelor cu AI e oprită — autentifică-te în contul tău.',
     kk: 'Демода құжаттарды ЖИ арқылы оқу өшірулі — өз аккаунтыңызға кіріңіз.',
   },
+  // Кабинет читает документы своим бесплатным ключом Gemini (lib/keys.ts). Уведомление с
+  // этим текстом само получает кнопку «Настроить ИИ» (lib/ai-setup.ts).
   'actions.workspaceAiOff': {
-    ru: 'В своём кабинете чтение документов ИИ пока выключено — заполните груз вручную.',
-    en: 'AI document reading is off in your workspace for now — fill in the load by hand.',
-    es: 'En tu espacio la lectura de documentos con IA está desactivada por ahora: rellena la carga a mano.',
-    uk: 'У вашому кабінеті читання документів ШІ поки вимкнено — заповніть вантаж вручну.',
-    ro: 'În spațiul tău citirea documentelor cu AI e oprită deocamdată — completează încărcătura manual.',
-    kk: 'Өз кабинетіңізде құжаттарды ЖИ арқылы оқу әзірге өшірулі — жүкті қолмен толтырыңыз.',
+    ru: 'ИИ в вашем кабинете ещё не настроен — вставьте свой бесплатный ключ Gemini: «Настройки» → «ИИ».',
+    en: 'AI is not set up in your workspace yet — paste your own free Gemini key: Settings → AI.',
+    es: 'La IA aún no está configurada en tu espacio: pega tu clave gratuita de Gemini en Ajustes → IA.',
+    uk: 'ШІ у вашому кабінеті ще не налаштовано — вставте свій безкоштовний ключ Gemini: «Налаштування» → «ШІ».',
+    ro: 'AI nu e configurat încă în spațiul tău — lipește cheia ta gratuită Gemini: Setări → AI.',
+    kk: 'Кабинетіңізде ЖИ әлі бапталмаған — өзіңіздің тегін Gemini кілтіңізді қойыңыз: «Баптаулар» → «ЖИ».',
   },
   'actions.needNameAndMcDot': { ru: 'Нужны минимум название и MC/DOT.', en: 'Need at least a name and MC/DOT.', es: 'Hacen falta al menos el nombre y el MC/DOT.', uk: 'Потрібні щонайменше назва і MC/DOT.', ro: 'E nevoie cel puțin de nume și MC/DOT.', kk: 'Кемінде атауы мен MC/DOT керек.' },
   'actions.truckNotFound': { ru: 'Трак не найден.', en: 'Truck not found.', es: 'Camión no encontrado.', uk: 'Трак не знайдено.', ro: 'Camionul nu a fost găsit.', kk: 'Тракт табылмады.' },

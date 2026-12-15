@@ -50,7 +50,9 @@ export function newWorkspaceId(): CompanyId {
 // заметки о брокерах и складах, факторинг и условия детеншена у каждого кабинета свои.
 // Для кабинета такие ключи получают приставку, у владельца и витрины остаются как были
 // — их данные не переезжают.
-const COMPANY_KEY_PREFIXES = ['co_', 'detention_', 'factoring_settings', 'broker_note:', 'facility_note:']
+// ws_ — то, что есть только у кабинета: свой ключ ИИ (ws_gemini_key, 12/15/26). У
+// владельца ключ лежит в gemini_api_key и этим ключом не задевается.
+const COMPANY_KEY_PREFIXES = ['co_', 'detention_', 'factoring_settings', 'broker_note:', 'facility_note:', 'ws_']
 
 export function isCompanyKey(key: string): boolean {
   return COMPANY_KEY_PREFIXES.some((p) => key.startsWith(p))

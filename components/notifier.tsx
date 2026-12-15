@@ -101,6 +101,11 @@ export function Notifier({ collapsed = false }: { collapsed?: boolean }) {
                           <span className={`mt-1.5 size-1.5 shrink-0 rounded-full ${TONE[n.kind].dot}`} />
                           <div className="min-w-0 flex-1">
                             <p className="text-base leading-snug text-t1">{n.text}</p>
+                            {n.action === 'ai-setup' && (
+                              <span className="mt-1.5 inline-flex min-h-8 items-center rounded-lg bg-haul-500 px-2.5 text-sm font-semibold text-white">
+                                {t(locale, 'setup.ai.button')} →
+                              </span>
+                            )}
                             <p className="mt-0.5 text-2xs text-t3">
                               {n.from ? `${n.from} · ` : ''}
                               {new Date(n.at).toLocaleTimeString(locale === 'ru' ? 'ru-RU' : 'en-US', {

@@ -27,6 +27,7 @@ import { analyticsDict } from './i18n/dict-analytics.ts'
 import { papersDict } from './i18n/dict-papers.ts'
 import { reviewDict } from './i18n/dict-review.ts'
 import { leadsDict } from './i18n/dict-leads.ts'
+import { setupDict } from './i18n/dict-setup.ts'
 
 export type Locale = 'en' | 'ru' | 'es' | 'uk' | 'ro' | 'kk'
 
@@ -80,6 +81,7 @@ const DICT = {
   ...papersDict,
   ...reviewDict,
   ...leadsDict,
+  ...setupDict,
 } as const
 
 export type MsgKey = keyof typeof DICT

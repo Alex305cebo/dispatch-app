@@ -21,6 +21,10 @@ import { ReportForm } from './report-form'
 import { DemoToggle } from './demo-toggle'
 import { BrokerMapLink } from './broker-map-link'
 import { LeadsTgForm } from './leads-tg-form'
+import { WorkspaceAiForm } from './workspace-ai-form'
+import { SetupChecklist } from '@/components/setup-checklist'
+import { workspaceSetup } from '@/lib/workspace-setup'
+import { HashScroll } from '@/components/hash-scroll'
 
 export const dynamic = 'force-dynamic'
 
@@ -43,7 +47,7 @@ export default async function AdminPage() {
     getSetting(alertPrefsKey(user.id)).catch(() => null),
   ])
   const profile = (
-    <section id="profile" className="scroll-mt-4 panel p-5">
+    <section id="profile" className="scroll-mt-16 md:scroll-mt-4 panel p-5 target:ring-2 target:ring-haul-400">
       <h2 className="mb-3 flex items-center gap-1.5 text-base leading-6 font-semibold text-t1">
         {t(locale, 'admin.profileHeading')}
         <Info text={t(locale, 'admin.profileInfo')} />
@@ -57,6 +61,31 @@ export default async function AdminPage() {
       />
     </section>
   )
+
+  // Свой кабинет (dispatch4you.pro, 12/15/26): сверху «Перед работой» — что ещё не
+  // заполнено, ниже всё, что кабинет настраивает сам: профиль, компания, ИИ. Раньше
+  // диспетчер кабинета видел только «Профиль» и не находил, где вписать свою компанию
+  // и как включить чтение Rate Con.
+  const setup = await workspaceSetup(user).catch(() => null)
+  if (!admin && setup) {
+    const aiOn = setup.find((i) => i.id === 'ai')?.done ?? false
+    return (
+      <main className="page">
+        <PageHeader title={t(locale, 'admin.title')} subtitle={t(locale, 'admin.profileSubtitle')} />
+        <HashScroll />
+        <SetupChecklist items={setup} locale={locale} id="setup" />
+        <section id="ai" className="scroll-mt-16 md:scroll-mt-4 panel mb-4 p-5 target:ring-2 target:ring-haul-400">
+          <h2 className="mb-2 text-base leading-6 font-semibold text-t1">{t(locale, 'setup.ai.heading')}</h2>
+          <WorkspaceAiForm isSet={aiOn} />
+        </section>
+        <section id="company" className="scroll-mt-16 md:scroll-mt-4 panel mb-4 p-5 target:ring-2 target:ring-haul-400">
+          <h2 className="mb-3 text-base leading-6 font-semibold text-t1">{t(locale, 'setup.company.heading')}</h2>
+          <CompanyForm initial={co ?? { name: '', owner: '', mcdot: '', address: '', email: '', phone: '', remitTo: '' }} />
+        </section>
+        {profile}
+      </main>
+    )
+  }
 
   if (!admin) {
     return (
@@ -99,6 +128,7 @@ export default async function AdminPage() {
           </>
         }
       />
+      <HashScroll />
       {profile}
       {/* Порядок — по частоте: пользователей и права трогают каждую неделю, реквизиты
           и ключи — при настройке, доступ/демо — раз в жизни, сбои — когда что-то
@@ -112,7 +142,7 @@ export default async function AdminPage() {
       </section>
       {/* Отчёт на почту — сразу под людьми: его настраивают и проверяют кнопкой, а
           владелец ищет его здесь, а не среди ключей. */}
-      <section id="report" className="scroll-mt-4 panel mt-4 p-5">
+      <section id="report" className="scroll-mt-16 md:scroll-mt-4 panel mt-4 p-5">
         <h2 className="mb-3 flex items-center gap-1.5 text-base leading-6 font-semibold text-t1">
           {t(locale, 'admin.report.heading')}
           <Info text={t(locale, 'admin.report.info')} />
@@ -121,7 +151,7 @@ export default async function AdminPage() {
       </section>
       {/* Карта для брокеров — одна ссылка на всех (lib/broker-map.ts). Владелец ищет её
           рядом с отчётом, а кнопка в шапке «Траков» ведёт прямо сюда. */}
-      <section id="broker-map" className="scroll-mt-4 panel mt-4 p-5">
+      <section id="broker-map" className="scroll-mt-16 md:scroll-mt-4 panel mt-4 p-5">
         <h2 className="mb-3 flex items-center gap-1.5 text-base leading-6 font-semibold text-t1">
           {t(locale, 'admin.brokerMap.heading')}
           <Info text={t(locale, 'admin.brokerMap.info')} />
@@ -129,7 +159,7 @@ export default async function AdminPage() {
         <BrokerMapLink token={brokerMap} />
       </section>
       {/* Заявки с сайта → рабочий чат: только бот и только группа/канал (lib/leads.ts). */}
-      <section id="leads-telegram" className="scroll-mt-4 panel mt-4 p-5">
+      <section id="leads-telegram" className="scroll-mt-16 md:scroll-mt-4 panel mt-4 p-5">
         <h2 className="mb-3 flex items-center gap-1.5 text-base leading-6 font-semibold text-t1">
           {t(locale, 'leads.tg.heading')}
           <Info text={t(locale, 'leads.tg.info')} />
@@ -143,14 +173,14 @@ export default async function AdminPage() {
         </h2>
         <WorkspaceList items={workspaces} />
       </section>
-      <section id="company" className="scroll-mt-4 panel mt-4 p-5" data-tour="company">
+      <section id="company" className="scroll-mt-16 md:scroll-mt-4 panel mt-4 p-5" data-tour="company">
         <h2 className="mb-3 flex items-center gap-1.5 text-base leading-6 font-semibold text-t1">
           {t(locale, 'admin.companyHeading')}
           <Info text={t(locale, 'admin.companyInfo')} />
         </h2>
         <CompanyForm initial={company} />
       </section>
-      <section className="panel mt-4 p-5" data-tour="keys">
+      <section id="ai" className="scroll-mt-16 md:scroll-mt-4 panel mt-4 p-5 target:ring-2 target:ring-haul-400" data-tour="keys">
         <h2 className="mb-3 flex items-center gap-1.5 text-base leading-6 font-semibold text-t1">
           {t(locale, 'admin.keysHeading')}
           <Info text={t(locale, 'admin.keysInfo')} />

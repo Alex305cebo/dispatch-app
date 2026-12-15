@@ -391,29 +391,8 @@ export async function testAiKey(
   const key = typed && typed !== '-' ? typed : await geminiKey()
   if (!key) return { error: t(locale, 'admin.keys.testNoKey') }
 
-  const { AI_MODELS } = await import('@/lib/ratecon-ai-contract')
-  const { aiFailKind, aiFailMessage, worstFail } = await import('@/lib/ai-error')
-  let fail: Awaited<ReturnType<typeof aiFailKind>> | null = null
-  for (const model of AI_MODELS) {
-    try {
-      const res = await fetch(
-        `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${key}`,
-        {
-          method: 'POST',
-          headers: { 'content-type': 'application/json' },
-          body: JSON.stringify({
-            contents: [{ role: 'user', parts: [{ text: 'ping' }] }],
-            generationConfig: { maxOutputTokens: 8, temperature: 0 },
-          }),
-        },
-      )
-      if (res.ok) return { ok: true, model }
-      fail = worstFail(fail, aiFailKind(res.status, await res.text().catch(() => '')))
-    } catch {
-      fail = worstFail(fail, 'busy')
-    }
-  }
-  return { error: aiFailMessage(fail ?? 'other', locale) }
+  const { pingGemini } = await import('@/lib/ai-ping')
+  return pingGemini(key, locale)
 }
 
 export async function saveKeys(input: {
@@ -557,4 +536,39 @@ export async function testLeadsTg(): Promise<{ error: string } | void> {
   const { sendToLeadsChat } = await import('@/lib/leads')
   const res = await sendToLeadsChat(t(locale, 'leads.tg.testText'))
   if ('error' in res) return { error: res.error === 'not configured' ? t(locale, 'leads.tg.statusOff') : res.error }
+}
+
+/**
+ * Свой ключ ИИ кабинета (dispatch4you.pro, 12/15/26). Ключ владельца установки кабинет
+ * не тратит, поэтому чтение Rate Con там было просто выключено — и новый человек не
+ * понимал, как его включить. Теперь вставляет свой бесплатный ключ Google AI Studio.
+ * Сохраняется только проверенный ключ: неверный не должен «включить» ИИ на словах.
+ */
+async function assertWorkspace(): Promise<{ error: string } | null> {
+  const user = await getCurrentUser()
+  if (!user || !user.isWorkspace || user.isDemo) return { error: t(await getLocale(), 'actions.noAccess') }
+  return null
+}
+
+export async function saveWorkspaceAiKey(key: string): Promise<{ ok: true } | { error: string }> {
+  const denied = await assertWorkspace()
+  if (denied) return denied
+  const locale = await getLocale()
+  const k = key.trim()
+  if (!/^[\w-]{20,200}$/.test(k)) return { error: t(locale, 'setup.ai.badFormat') }
+  const { pingGemini } = await import('@/lib/ai-ping')
+  const res = await pingGemini(k, locale)
+  if ('error' in res) return res
+  const { WS_GEMINI_KEY } = await import('@/lib/keys')
+  await setSetting(WS_GEMINI_KEY, k)
+  revalidatePath('/', 'layout')
+  return { ok: true }
+}
+
+export async function removeWorkspaceAiKey(): Promise<{ error: string } | void> {
+  const denied = await assertWorkspace()
+  if (denied) return denied
+  const { WS_GEMINI_KEY } = await import('@/lib/keys')
+  await deleteSetting(WS_GEMINI_KEY)
+  revalidatePath('/', 'layout')
 }

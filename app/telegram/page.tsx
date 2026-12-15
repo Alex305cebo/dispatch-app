@@ -100,9 +100,13 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ c
       <Shell locale={locale} subtitle={t(locale, 'telegram.help.what')}>
         <section className="panel p-4 sm:p-5">
           <h2 className="text-base font-semibold leading-6 text-t1">
-            {t(locale, user.isDemo ? 'telegram.help.demoTitle' : 'telegram.help.noAccessTitle')}
+            {t(locale, user.isDemo ? 'telegram.help.demoTitle' : user.isWorkspace ? 'setup.telegram.title' : 'telegram.help.noAccessTitle')}
           </h2>
-          {user.isDemo ? (
+          {/* Свой кабинет: администратора, который «включит доступ», у него нет — не
+              посылать его искать, а сказать, как работать без Telegram. */}
+          {user.isWorkspace ? (
+            <p className="mt-1 text-base leading-relaxed text-t2">{t(locale, 'setup.telegram.text')}</p>
+          ) : user.isDemo ? (
             <>
               <p className="mt-1 text-base leading-relaxed text-t2">{t(locale, 'telegram.help.demoText')}</p>
               <a
