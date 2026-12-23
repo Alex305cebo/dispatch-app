@@ -19,6 +19,8 @@ export type Note = {
   quiet?: boolean
   /** Кнопка в самом уведомлении (сейчас — «Настроить ИИ»): href ведёт туда же. */
   action?: 'ai-setup'
+  /** Одно уведомление на предмет: новое с тем же ключом заменяет старое. */
+  key?: string
 }
 
 // ponytail: module-level store + useSyncExternalStore (React's own API). A state
@@ -31,19 +33,26 @@ function emit() {
   subs.forEach((f) => f())
 }
 
-export function notify(kind: NoteKind, text: string, from?: string, href?: string, opts?: { quiet?: boolean; read?: boolean }): void {
+export function notify(kind: NoteKind, text: string, from?: string, href?: string, opts?: { quiet?: boolean; read?: boolean; key?: string }): void {
   // «ИИ в кабинете не настроен» — откуда бы ни пришло, ведёт прямо в настройку.
   const aiSetup = kind === 'error' && isAiSetupError(text)
   if (aiSetup) href = AI_SETUP_HREF
   const action = aiSetup ? ('ai-setup' as const) : undefined
   // Newest first, capped — this is a feed, not an archive.
-  notes = [{ id: ++seq, kind, text, from, href, at: Date.now(), read: !!opts?.read, quiet: opts?.quiet, action }, ...notes].slice(0, 50)
+  notes = [{ id: ++seq, kind, text, from, href, at: Date.now(), read: !!opts?.read, quiet: opts?.quiet, action, key: opts?.key }, ...(opts?.key ? notes.filter((n) => n.key !== opts.key) : notes)].slice(0, 50)
   emit()
 }
 
 export function markAllRead(): void {
   if (!notes.some((n) => !n.read)) return
   notes = notes.map((n) => (n.read ? n : { ...n, read: true }))
+  emit()
+}
+
+/** Убрать уведомления с ключом, который больше не действует (оплатили, прошла неделя). */
+export function dropStaleKeys(alive: Set<string>): void {
+  if (!notes.some((n) => n.key && !alive.has(n.key))) return
+  notes = notes.filter((n) => !n.key || alive.has(n.key))
   emit()
 }
 

@@ -7,13 +7,16 @@ import { fleetExpiryAlerts } from '@/lib/maintenance'
 import { listLoads, listReceivables } from '@/lib/loads'
 import { can } from '@/lib/capabilities-server'
 import { recentDriverNotes } from '@/lib/load-events'
-import { financesHref } from '@/lib/payments'
+import { financesHref, todayEt } from '@/lib/payments'
 import { getSetting } from '@/lib/settings'
+import { overdueNotice } from '@/lib/attention'
 import { alertKindOf, alertPrefsKey, parseAlertPrefs } from '@/lib/alert-prefs'
 
 export const dynamic = 'force-dynamic'
 
-export type AlertItem = { id: string; kind: 'warn' | 'error'; text: string; href: string }
+/** daily — не чаще раза в день: id меняется с днём по ET, key держит в колокольчике
+ *  одну строку на груз (components/alert-watch.tsx). */
+export type AlertItem = { id: string; kind: 'warn' | 'error'; text: string; href: string; daily?: string }
 
 /**
  * Что требует внимания прямо сейчас — для уведомлений в браузере
@@ -69,9 +72,11 @@ export async function GET() {
 
   if (showFinances)
     for (const r of receivables) {
-      if (r.overdue)
+      // Раз в день и только первую неделю просрочки (23.12.26): старое само пропадает.
+      if (overdueNotice(r.daysOut - r.load.paymentTermsDays))
         items.push({
-          id: `overdue:${r.load.id}:${Math.floor(r.daysOut / 7)}`,
+          id: `overdue:${r.load.id}:${todayEt()}`,
+          daily: `overdue:${r.load.id}`,
           kind: 'error',
           text: t(locale, 'alerts.overdue').replace('{route}', `${r.load.origin ?? '—'} → ${r.load.destination ?? '—'}`).replace('{days}', String(r.daysOut)),
           // Оплату отмечает бухгалтер — ведём туда, где это делается, сразу на этот груз.

@@ -31,6 +31,8 @@ import { usd, usd2, loadWeekAnchorMs, weekAnchorOf, weekLabel, weekStart, usDate
 import { truckLabel, type LoadRecord, type TruckRecord } from '@/lib/map'
 import { t, type Locale } from '@/lib/i18n'
 import { getSetting } from '@/lib/settings'
+import { getCurrentUser } from '@/lib/session'
+import { can } from '@/lib/capabilities-server'
 import { RateConButton } from '@/components/ratecon-button'
 import { Info } from '@/components/info'
 import { LaneStats } from '@/components/lane-stats'
@@ -133,8 +135,8 @@ export async function PapersBoard({
   /** Группа, до которой сразу сужен список (?stage=missing). */
   stage: string
 }) {
-  const { rows, settings, today } = await payRows(companyId, locale)
-  return <LoadsBoard key={stage} rows={rows} settings={settings} today={today} initialQuery={query} initialStage={stage} money={false} />
+  const [{ rows, settings, today }, canPay] = await Promise.all([payRows(companyId, locale), getCurrentUser().then((u) => can(u, 'finances'))])
+  return <LoadsBoard key={stage} rows={rows} settings={settings} today={today} initialQuery={query} initialStage={stage} money={false} canPay={canPay} />
 }
 
 /** «Деньги → Факторинг»: путь денег каждого груза — отправить, аванс, оплата брокера.

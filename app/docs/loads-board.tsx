@@ -22,6 +22,7 @@ import { LoadPapers, NEEDED, missingPapers, papersComplete, type LoadPaper } fro
 import { useLocale } from '@/components/locale-provider'
 import { docKindLabel, type DocKind } from '@/lib/docs'
 import { CountPill } from '@/components/count-pill'
+import { PaidToggle } from './paid-toggle'
 import { Rpm } from '@/components/rpm'
 import { notify } from '@/lib/notify'
 import { t, type Locale, type MsgKey } from '@/lib/i18n'
@@ -32,6 +33,7 @@ import {
   PAY_GROUPS,
   PAY_VIA,
   daysBetween,
+  paidState,
   paymentsCsv,
   todayEt,
   type FactoringSettings,
@@ -47,6 +49,7 @@ import {
   markRejected,
   markSubmitted,
   saveFactoringSettings,
+  setLoadsPaid,
   setPaymentNote,
   undoPaymentStep,
 } from './payment-actions'
@@ -122,6 +125,7 @@ export function LoadsBoard({
   initialQuery = '',
   initialStage = '',
   money = true,
+  canPay = false,
 }: {
   rows: PayRow[]
   settings: FactoringSettings
@@ -133,6 +137,8 @@ export function LoadsBoard({
   /** Есть право «Финансы»: суммы, этапы факторинга и действия с деньгами. Без него
    * остаются те же грузы и их бумаги, разложенные по тому, всё ли собрано. */
   money?: boolean
+  /** «Документы» у того, кому открыты «Финансы»: кнопка «Оплачен / Не оплачен» в строке. */
+  canPay?: boolean
 }) {
   const locale = useLocale()
   const [pending, start] = useTransition()
@@ -143,11 +149,12 @@ export function LoadsBoard({
   const [form, setForm] = useState<Form | null>(null)
   const [editSettings, setEditSettings] = useState(false)
   const [stage, setStage] = useState(initialStage || 'all')
+  const [pay, setPay] = useState<'all' | 'unpaid' | 'paid'>('all')
   const factor = settings.name
 
   const brokers = useMemo(() => [...new Set(rows.map((r) => r.broker).filter((b): b is string => !!b))].sort(), [rows])
   const trucks = useMemo(() => [...new Set(rows.map((r) => r.truck))].sort(), [rows])
-  const shown = rows.filter((r) => {
+  const found = rows.filter((r) => {
     if (broker && r.broker !== broker) return false
     if (truck && r.truck !== truck) return false
     const q = query.trim().toLowerCase()
@@ -156,6 +163,10 @@ export function LoadsBoard({
       .filter(Boolean)
       .some((v) => String(v).toLowerCase().includes(q))
   })
+  // Оплачено / не оплачено — вторым фильтром поверх бумаг; груз в пути не считается.
+  const unpaidRows = canPay ? found.filter((r) => paidState(r.status) === false) : []
+  const paidRows = canPay ? found.filter((r) => paidState(r.status) === true) : []
+  const shown = pay === 'unpaid' ? unpaidRows : pay === 'paid' ? paidRows : found
   const byGroup = new Map<PayGroup, PayRow[]>()
   for (const r of shown) byGroup.set(r.group, [...(byGroup.get(r.group) ?? []), r])
 
@@ -338,6 +349,40 @@ export function LoadsBoard({
           </div>
         )}
 
+        {canPay && unpaidRows.length + paidRows.length > 0 && (
+          <div className="flex flex-wrap items-center gap-1.5 border-t border-white/6 pt-2.5">
+            <CountPill
+              label={t(locale, 'finances.tab.unpaid')}
+              count={unpaidRows.length}
+              tone="bad"
+              active={pay === 'unpaid'}
+              onClick={() => setPay(pay === 'unpaid' ? 'all' : 'unpaid')}
+            />
+            <CountPill
+              label={t(locale, 'finances.tab.paid')}
+              count={paidRows.length}
+              tone="good"
+              active={pay === 'paid'}
+              onClick={() => setPay(pay === 'paid' ? 'all' : 'paid')}
+            />
+            {/* Пакетом — только из открытого списка «Не оплачено»: видно, что отмечаешь. */}
+            {pay === 'unpaid' && unpaidRows.length > 1 && (
+              <button
+                type="button"
+                disabled={pending}
+                className={`${btn} ml-auto`}
+                onClick={() => {
+                  const sum = usd.format(unpaidRows.reduce((s, r) => s + r.rate, 0))
+                  if (window.confirm(fill(t(locale, 'docs.paid.allConfirm'), { n: unpaidRows.length, amt: sum })))
+                    run(() => setLoadsPaid(unpaidRows.map((r) => r.id), true), () => setPay('all'))
+                }}
+              >
+                {pending ? '…' : fill(t(locale, 'docs.paid.all'), { n: unpaidRows.length })}
+              </button>
+            )}
+          </div>
+        )}
+
         {/* Факторинг и его условия — одна тихая строка, правится на месте. */}
         {money && (
           <div className="flex flex-wrap items-center gap-x-2 gap-y-2 border-t border-white/6 pt-2.5 text-sm text-t3">
@@ -454,7 +499,7 @@ export function LoadsBoard({
                 каждую бумагу. Галочки и плюсы встают друг под другом, и пустую клетку видно
                 сразу по всему списку, а не читая строки. Шапка — только у широкой плитки. */}
             {!money && (
-              <div className={`${PAPER_COLS} hidden border-t border-white/8 px-4 py-2 text-xs font-medium text-t3 @3xl:grid`}>
+              <div className={`${canPay ? PAPER_COLS_PAY : PAPER_COLS} hidden border-t border-white/8 px-4 py-2 text-xs font-medium text-t3 @3xl:grid`}>
                 <span>{t(locale, 'loads.col.load')}</span>
                 <span>{t(locale, 'docs.col.truck')}</span>
                 {PAPER_KINDS.map((kind) => (
@@ -463,6 +508,7 @@ export function LoadsBoard({
                   </span>
                 ))}
                 <span>{t(locale, 'docs.col.other')}</span>
+                {canPay && <span>{t(locale, 'docs.col.paid')}</span>}
               </div>
             )}
             <ul className="divide-y divide-white/6 border-t border-white/8">
@@ -470,7 +516,7 @@ export function LoadsBoard({
                 <li
                   key={r.id}
                   id={`pay-${r.id}`}
-                  className={`relative scroll-mt-20 px-3 py-3 transition-colors hover:bg-white/[0.025] @xl:px-4 ${PAPER_COLS} @3xl:items-center`}
+                  className={`relative scroll-mt-20 px-3 py-3 transition-colors hover:bg-white/[0.025] @xl:px-4 ${canPay ? PAPER_COLS_PAY : PAPER_COLS} @3xl:items-center`}
                 >
                   <Link href={`/loads/${r.id}`} className="block min-w-0 hover:[&_.route]:text-haul-300">
                     <div className="route text-base font-semibold text-t1 transition-colors">{r.route}</div>
@@ -493,6 +539,7 @@ export function LoadsBoard({
                     {r.truck}
                   </span>
                   <LoadPapers loadId={r.id} papers={r.papers} urgent={g !== 'inWork'} cells />
+                  {canPay && <PaidToggle loadId={r.id} route={r.route} status={r.status} recorded={!!r.payment} />}
                 </li>
               ))}
               {money && list.map((r) => (
@@ -576,6 +623,9 @@ export function LoadsBoard({
 
 /** Столбцы «Документов» на широкой плитке: груз · трак · четыре бумаги · прочие. */
 const PAPER_COLS = '@3xl:grid @3xl:grid-cols-[minmax(0,2fr)_minmax(0,1.1fr)_repeat(4,4.75rem)_minmax(0,1fr)] @3xl:gap-x-3'
+/** То же и столбец «Оплата» — у того, кому открыты «Финансы». */
+const PAPER_COLS_PAY =
+  '@3xl:grid @3xl:grid-cols-[minmax(0,2fr)_minmax(0,1.1fr)_repeat(4,4.25rem)_minmax(0,0.8fr)_8.5rem] @3xl:gap-x-3'
 const PAPER_KINDS: DocKind[] = ['ratecon', 'bol', 'pod', 'invoice']
 
 const DOT = { plain: 'bg-t3', good: 'bg-good-400', warn: 'bg-warn-400', bad: 'bg-bad-400' } as const
