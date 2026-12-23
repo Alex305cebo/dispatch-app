@@ -1,7 +1,7 @@
 'use client'
 
 import { useEffect, useState } from 'react'
-import { notify } from '@/lib/notify'
+import { dropStaleKeys, notify } from '@/lib/notify'
 import { useLocale } from '@/components/locale-provider'
 import { t } from '@/lib/i18n'
 
@@ -10,7 +10,7 @@ const SEEN_KEY = 'alerts:seen'
 /** Что уже лежит в колокольчике этой вкладки — чтобы раз в три минуты не дублировать. */
 const inBell = new Set<string>()
 
-type Item = { id: string; kind: 'warn' | 'error'; text: string; href: string }
+type Item = { id: string; kind: 'warn' | 'error'; text: string; href: string; daily?: string }
 
 function seen(): Set<string> {
   try {
@@ -58,11 +58,14 @@ export function AlertWatch({ enabled }: { enabled: boolean }) {
         // Колокольчик живёт в памяти вкладки: после F5 он пуст. Всё, что сейчас требует
         // внимания, кладём туда один раз за жизнь вкладки; уже виденное — прочитанным.
         // Окном поверх экрана — только если в «Настройках» включены всплывающие окна.
+        // Ежедневные (просроченная оплата) — раз в день: сегодня уже были — после F5 не
+        // возвращаем; оплаченное и старше недели сервер не прислал — убираем и отсюда.
+        dropStaleKeys(new Set(items.flatMap((i) => (i.daily ? [i.daily] : []))))
         for (const i of [...items].reverse()) {
-          if (inBell.has(i.id)) continue
+          if (inBell.has(i.id) || (i.daily && was.has(i.id))) continue
           inBell.add(i.id)
           const fresh = !first && !was.has(i.id)
-          notify(i.kind === 'error' ? 'error' : 'warn', i.text, undefined, i.href, { quiet: !popups || !fresh, read: !fresh })
+          notify(i.kind === 'error' ? 'error' : 'warn', i.text, undefined, i.href, { quiet: !popups || !fresh, read: !fresh, key: i.daily })
           if (fresh && popups && Notification.permission === 'granted') {
             const n = new Notification(t(locale, 'alerts.title'), { body: i.text, tag: i.id })
             n.onclick = () => {

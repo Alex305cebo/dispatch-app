@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { attentionQueue, overdueDays } from './attention.ts'
+import { attentionQueue, overdueDays, overdueNotice } from './attention.ts'
 import type { LoadRecord } from './map.ts'
 
 const DAY = 86_400_000
@@ -45,8 +45,8 @@ test('просрочка оплаты считается как в «Деньг�
   assert.equal(overdueDays(due(30), NOW), null)
   assert.equal(overdueDays(due(41), NOW), 11)
   assert.equal(overdueDays({ ...due(41), paidAt: new Date(NOW).toISOString() }, NOW), null)
-  const [row] = queue([due(41)], { rc: [1], pod: [1] }).filter((r) => r.category === 'overdue')
-  assert.equal(row.detail, '$2,000 · просрочено на 11 дн')
+  const [row] = queue([due(34)], { rc: [1], pod: [1] }).filter((r) => r.category === 'overdue')
+  assert.equal(row.detail, '$2,000 · просрочено на 4 дн')
   assert.equal(row.bad, true)
 })
 
@@ -68,4 +68,14 @@ test('флаг: критичный выше важного, критичный �
 test('мили на глаз — проверить расчёт, пока груз в работе', () => {
   const rows = queue([load({ id: 9, milesEstimated: true }), load({ id: 10, status: 'delivered', milesEstimated: true })], { rc: [9, 10], pod: [10] })
   assert.deepEqual(rows.filter((r) => r.category === 'checks').map((r) => r.id), [9])
+})
+
+test('напоминание о просрочке: первую неделю, раз в день, старое пропадает само', () => {
+  const due = (days: number) => load({ status: 'delivered', invoicedAt: new Date(NOW - days * DAY).toISOString() })
+  assert.deepEqual([null, 0, 1, 7, 8, 89].map(overdueNotice), [false, false, true, true, false, false])
+  const cats = (l: LoadRecord, overdueSeen = false) =>
+    attentionQueue({ loads: [l], trucks: [], rateCons: new Set([1]), pods: new Set([1]), marks: new Map(), now: NOW, locale: 'ru', money: true, overdueSeen }).map((r) => r.category)
+  assert.deepEqual(cats(due(37)), ['overdue'])
+  assert.deepEqual(cats(due(38)), [])
+  assert.deepEqual(cats(due(37), true), [])
 })

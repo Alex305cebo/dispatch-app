@@ -13,7 +13,7 @@ import { t, type MsgKey } from '@/lib/i18n'
 import { getLocale } from '@/lib/i18n-server'
 import { setSetting } from '@/lib/settings'
 import { FACTORING_KEY, factoringSettings, paymentFor } from '@/lib/payments-server'
-import { defaultFee, isIsoDay, moneyIn, PAY_VIA, previousStage, type FactoringSettings, type PayVia } from '@/lib/payments'
+import { defaultFee, isIsoDay, moneyIn, PAY_VIA, previousStage, todayEt, type FactoringSettings, type PayVia } from '@/lib/payments'
 import type { CompanyId } from '@/lib/company'
 
 type Fail = { error: string }
@@ -237,6 +237,47 @@ export async function undoPaymentStep(loadId: number): Promise<Fail | Done> {
   }
   refresh([p.loadId])
   return { ok: true, count: 1 }
+}
+
+/**
+ * Кнопка «Оплачен / Не оплачен» в «Документах» (23.12.26): одним нажатием, без даты и суммы.
+ * Груз без записи об оплате меняет только статус и paid_at — счёт не трогаем, поэтому
+ * обратное нажатие возвращает всё как было. Отправленный в факторинг становится
+ * профинансированным (аванс и комиссия по умолчанию), отказ и регресс — прямой оплатой.
+ */
+export async function setLoadsPaid(loadIds: number[], paid: boolean): Promise<Fail | Done> {
+  const g = await guard()
+  if ('error' in g) return g
+  const found = (await loadsOf(g.companyId, ids(loadIds))).filter((l) => l.status === (paid ? 'delivered' : 'paid'))
+  if (!found.length) return err(paid ? 'payments.err.notDelivered' : 'payments.err.nothing')
+  const today = todayEt()
+  const plain: number[] = []
+  for (const l of found) {
+    const p = await paymentFor(g.companyId, l.id)
+    if (!p) {
+      plain.push(l.id)
+    } else if (paid) {
+      const res = p.stage === 'submitted' ? await markFunded([{ loadId: l.id }], today) : await markPaidDirect(l.id, { via: 'other', on: today })
+      if ('error' in res) return res
+    } else {
+      // «Закрыт» → «профинансирован» → «отправлен»: откатываем, пока деньги не сняты.
+      let cur: typeof p | null = p
+      for (let i = 0; cur && moneyIn(cur.stage) && i < 3; i++) {
+        const res = await undoPaymentStep(l.id)
+        if ('error' in res) return res
+        cur = await paymentFor(g.companyId, l.id)
+      }
+    }
+  }
+  if (plain.length) {
+    if (paid)
+      await sql`UPDATE loads SET status = 'paid', paid_at = ${moment(today)} WHERE company_id = ${g.companyId} AND id IN (${plain}) AND status = 'delivered'`
+    else
+      await sql`UPDATE loads SET status = 'delivered', paid_at = NULL WHERE company_id = ${g.companyId} AND id IN (${plain}) AND status = 'paid'`
+  }
+  refresh(found.map((l) => l.id))
+  revalidatePath('/money')
+  return { ok: true, count: found.length }
 }
 
 export async function setPaymentNote(loadId: number, note: string): Promise<Fail | Done> {

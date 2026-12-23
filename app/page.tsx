@@ -61,7 +61,9 @@ import { shortName, usd, usd2, usDate } from '@/lib/fmt'
 import { idleFleet, idleSummary } from '@/lib/idle-fleet'
 import { shiftDay, weekStartIso, weekStats } from '@/lib/loads-dashboard'
 import { todayEt } from '@/lib/payments'
-import { attentionQueue, overdueDays, type AttentionCategory, type AttentionEntry } from '@/lib/attention'
+import { cookies } from 'next/headers'
+import { SeenToday } from '@/components/seen-today'
+import { attentionQueue, overdueDays, OVERDUE_SEEN_COOKIE, type AttentionCategory, type AttentionEntry } from '@/lib/attention'
 import { tourSteps } from '@/lib/tour'
 import { weekProfit } from '@/lib/week-profit'
 
@@ -271,7 +273,10 @@ export default async function Page() {
     )
 
   // Лента «Ждёт тебя».
-  const queue = attentionQueue({ loads, trucks, rateCons, pods, marks, now, locale, money })
+  // Просроченная оплата — раз в день и только первую неделю: показали сегодня — кука
+  // (components/seen-today.tsx) прячет её до завтра, в счётчике её тоже нет.
+  const overdueSeen = (await cookies()).get(OVERDUE_SEEN_COOKIE)?.value === today
+  const queue = attentionQueue({ loads, trucks, rateCons, pods, marks, now, locale, money, overdueSeen })
   const loadSection = (c: AttentionCategory): FeedSection => ({
     key: c,
     title: t(locale, SECTION[c].title),
@@ -544,6 +549,7 @@ export default async function Page() {
     'todo',
     'l',
     <div id="todo" className="h-full scroll-mt-24">
+      {queue.some((e) => e.category === 'overdue') && <SeenToday cookie={OVERDUE_SEEN_COOKIE} day={today} />}
       <TodayFeed title={t(locale, 'today.feed.title')} empty={t(locale, 'today.feed.empty')} more={t(locale, 'today.feed.more')} sections={sections} />
     </div>,
   )

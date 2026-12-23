@@ -143,6 +143,11 @@ export function previousStage(p: LoadPayment): PayStage | null {
   }
 }
 
+/** Оплачен ли груз для кнопки в «Документах»; null — ещё не доставлен, спрашивать рано. */
+export function paidState(status: LoadStatus | string): boolean | null {
+  return status === 'paid' ? true : status === 'delivered' ? false : null
+}
+
 /** Деньги у нас: груз «Оплачен». */
 export const moneyIn = (stage: PayStage | null | undefined) => stage === 'funded' || stage === 'closed' || stage === 'paid'
 

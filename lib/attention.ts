@@ -37,6 +37,16 @@ export function overdueDays(load: LoadRecord, now: number): number | null {
   return out > load.paymentTermsDays ? out - load.paymentTermsDays : null
 }
 
+/** Сколько дней напоминать о просроченной оплате (23.12.26, владелец: «через неделю
+ *  пропадает»). Дальше груз виден только в «Деньги → Не оплачено» и в «Документах». */
+export const OVERDUE_NOTICE_DAYS = 7
+
+/** Напоминать ли ещё: просрочка есть, и ей не больше недели. */
+export const overdueNotice = (days: number | null): days is number => days != null && days >= 1 && days <= OVERDUE_NOTICE_DAYS
+
+/** Кука «напоминание об оплате сегодня уже было на экране»: значение — день по ET. */
+export const OVERDUE_SEEN_COOKIE = 'overdue_seen'
+
 /** Важное от брокера одной строкой: первые слова, без переносов. */
 function noteLine(note: string): string {
   const flat = note.replace(/\s+/g, ' ').trim()
@@ -52,6 +62,7 @@ export function attentionQueue({
   now,
   locale,
   money,
+  overdueSeen = false,
 }: {
   loads: LoadRecord[]
   trucks: TruckRecord[]
@@ -65,6 +76,8 @@ export function attentionQueue({
   locale: Locale
   /** Право «Финансы»: без него разделов про счета и оплату нет вовсе. */
   money: boolean
+  /** Просрочку оплаты сегодня уже показывали — до завтра в ленту не ставим. */
+  overdueSeen?: boolean
 }): AttentionEntry[] {
   const byId = new Map(trucks.map((tr) => [tr.id, tr]))
   const out: AttentionEntry[] = []
@@ -96,7 +109,7 @@ export function attentionQueue({
     if (money) {
       if (load.status === 'delivered' && !load.invoicedAt && pods.has(load.id) && rateCons.has(load.id)) push('ready', usd.format(load.rate))
       const overdue = overdueDays(load, now)
-      if (overdue != null)
+      if (!overdueSeen && overdueNotice(overdue))
         push('overdue', `${usd.format(load.rate)} · ${t(locale, 'today.overdueBy').replace('{n}', String(overdue))}`, overdue, true)
     }
 
